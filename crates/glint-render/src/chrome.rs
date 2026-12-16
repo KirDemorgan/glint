@@ -56,8 +56,8 @@ pub enum ChromeHighlight {
 
 /// Draws [`Chrome`] into a frozen frame's overlay layer with vello.
 pub struct ChromeRenderer {
-    renderer: Renderer,
-    scene: Scene,
+    pub(crate) renderer: Renderer,
+    pub(crate) scene: Scene,
     text: Typesetter,
 }
 

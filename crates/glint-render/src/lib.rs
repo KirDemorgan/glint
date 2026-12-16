@@ -4,12 +4,14 @@
 //! targets use non-sRGB formats, so translucent layers blend the way
 //! CSS and most design tools composite them.
 
+mod card;
 mod chrome;
 mod frozen;
 mod gpu;
 mod panels;
 mod text;
 
+pub use card::{CardLayout, CardPart, Thumbnail};
 pub use chrome::{Chrome, ChromeHighlight, ChromeRenderer, badge_frame};
 pub use frozen::{FrozenFrame, FrozenFrameRenderer, GlassPane, MAX_GLASS_PANES};
 pub use gpu::Gpu;
