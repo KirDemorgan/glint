@@ -5,12 +5,11 @@ use glint_platform::{Rect, WindowId};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_ESCAPE};
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, IDC_CROSS, LoadCursorW,
-    PostQuitMessage, RegisterClassExW, SW_SHOWNOACTIVATE, SetForegroundWindow, ShowWindow,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    RegisterClassExW, SW_SHOWNOACTIVATE, SetForegroundWindow, ShowWindow, WM_ERASEBKGND,
+    WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{BOOL, PCWSTR, w};
 
@@ -132,15 +131,8 @@ unsafe extern "system" fn window_proc(
 ) -> LRESULT {
     match message {
         WM_ERASEBKGND => LRESULT(1),
-        WM_KEYDOWN if wparam.0 == usize::from(VK_ESCAPE.0) => dismiss(),
-        WM_RBUTTONUP => dismiss(),
+        _ if crate::input::handle_message(hwnd, message, wparam, lparam) => LRESULT(0),
         // SAFETY: forwarding the unmodified message to the default procedure.
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
-}
-
-fn dismiss() -> LRESULT {
-    // SAFETY: posts WM_QUIT to this thread's queue.
-    unsafe { PostQuitMessage(0) };
-    LRESULT(0)
 }

@@ -2,9 +2,9 @@
 
 use std::time::Instant;
 
-use glint_overlay::Overlay;
+use glint_overlay::{Outcome, Overlay, Renderers, SelectionSession};
 use glint_platform::Point;
-use glint_render::{FrozenFrameRenderer, Gpu};
+use glint_render::Gpu;
 use tracing_subscriber::EnvFilter;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::HiDpi::{
@@ -36,21 +36,33 @@ fn main() {
             return;
         }
     };
-    let renderer = FrozenFrameRenderer::new(&gpu);
-    if let Err(error) = capture(&gpu, &renderer) {
-        tracing::error!(%error, "capture failed");
+    let mut renderers = match Renderers::new(&gpu) {
+        Ok(renderers) => renderers,
+        Err(error) => {
+            tracing::error!(%error, "overlay renderer initialisation failed");
+            return;
+        }
+    };
+    match capture(&gpu, &mut renderers) {
+        Ok(outcome) => tracing::info!(?outcome, "capture finished"),
+        Err(error) => tracing::error!(%error, "capture failed"),
     }
 }
 
-fn capture(gpu: &Gpu, renderer: &FrozenFrameRenderer) -> Result<(), AppError> {
+fn capture(gpu: &Gpu, renderers: &mut Renderers) -> Result<Outcome, AppError> {
     let started = Instant::now();
     let monitors = glint_platform::enumerate_monitors()?;
     let frames = glint_capture::freeze_monitors(&monitors)?;
-    let overlay = Overlay::open(gpu, renderer, &monitors, &frames)?;
-    overlay.focus_at(cursor_position());
+    let windows = glint_platform::snapshot_windows(Some(std::process::id()))?;
+    let cursor = cursor_position();
+
+    let bounds = monitors.iter().map(|monitor| monitor.bounds).collect();
+    let mut session = SelectionSession::new(windows, bounds);
+    session.pointer_moved(cursor, glint_overlay::DragModifiers::default());
+    let overlay = Overlay::open(gpu, renderers, &monitors, &frames, &session)?;
+    overlay.focus_at(cursor);
     tracing::info!(elapsed = ?started.elapsed(), "overlay shown");
-    overlay.run_until_dismissed();
-    Ok(())
+    Ok(overlay.run(gpu, renderers, &mut session)?)
 }
 
 fn cursor_position() -> Point {
