@@ -295,6 +295,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "glint-editor"
+version = "0.1.0"
+dependencies = [
+ "vello",
+]
+
+[[package]]
 name = "glint-motion"
 version = "0.1.0"
 

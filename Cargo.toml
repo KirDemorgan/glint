@@ -12,6 +12,7 @@ publish = false
 
 [workspace.dependencies]
 glint-capture = { path = "crates/glint-capture" }
+glint-editor = { path = "crates/glint-editor" }
 glint-motion = { path = "crates/glint-motion" }
 glint-output = { path = "crates/glint-output" }
 glint-overlay = { path = "crates/glint-overlay" }
