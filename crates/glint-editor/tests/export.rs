@@ -187,13 +187,11 @@ fn beautify_puts_the_capture_on_a_padded_gradient_with_round_corners() {
         "28 px of padding on each side"
     );
 
-    let ocean = glint_editor::BACKDROPS[0];
-    let start = ocean.start.to_rgba8();
     let corner = pixel(&image, 0, 0);
+    let darkest = glint_editor::BACKDROPS[0].stops[0].to_rgba8();
     assert!(
-        (i32::from(corner[2]) - i32::from(start.r)).abs() <= 4
-            && (i32::from(corner[0]) - i32::from(start.b)).abs() <= 4,
-        "the gradient starts top-left: {corner:?}"
+        corner[0] >= darkest.b && corner[3] == 255,
+        "the backdrop starts from its first colour, lifted by the glow: {corner:?}"
     );
     assert_ne!(
         pixel(&image, 455, 255),

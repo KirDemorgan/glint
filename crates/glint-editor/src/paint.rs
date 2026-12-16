@@ -8,8 +8,8 @@ use vello::kurbo::{
     QuadBez, Rect, RoundedRect, Stroke, Vec2,
 };
 use vello::peniko::{
-    BlendMode, Blob, Color, Compose, Fill, Gradient, ImageAlphaType, ImageBrush, ImageData,
-    ImageFormat, ImageQuality, Mix,
+    BlendMode, Blob, Color, Compose, Fill, ImageAlphaType, ImageBrush, ImageData, ImageFormat,
+    ImageQuality, Mix,
 };
 
 use crate::document::arrow_curve;
@@ -308,10 +308,7 @@ impl Painter {
 /// The gradient around the screenshot and the soft shadow under it.
 fn paint_backdrop(scene: &mut Scene, style: Beautify, image: Rect, radius: f64, view: Affine) {
     let canvas = style.canvas_for(image);
-    let backdrop = style.backdrop();
-    let gradient = Gradient::new_linear(canvas.origin(), Point::new(canvas.x1, canvas.y1))
-        .with_stops([backdrop.start, backdrop.end]);
-    scene.fill(Fill::NonZero, view, &gradient, None, &canvas);
+    style.backdrop().paint(scene, view, &canvas);
     if style.shadow {
         let padding = style.padding_for(image);
         scene.draw_blurred_rounded_rect(

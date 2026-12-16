@@ -1,36 +1,65 @@
-use vello::kurbo::Rect;
-use vello::peniko::Color;
+use vello::kurbo::{Affine, Point, Rect, Shape};
+use vello::peniko::{BlendMode, Color, Compose, Fill, Gradient, Mix};
 
-/// A gradient the screenshot can sit on, from its top-left to its bottom-right corner.
+/// A backdrop: a three-colour diagonal gradient lit by a soft glow from the top-right corner,
+/// screened over it so it brightens without greying the colours.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Backdrop {
-    pub start: Color,
-    pub end: Color,
+    pub stops: [Color; 3],
+    pub glow: Color,
 }
 
-/// Ocean, sunset, forest, candy and graphite.
-pub const BACKDROPS: [Backdrop; 5] = [
+const fn backdrop(stops: [u32; 3], glow: u32) -> Backdrop {
+    const fn rgb(hex: u32) -> Color {
+        Color::from_rgb8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+    }
     Backdrop {
-        start: Color::from_rgb8(77, 171, 255),
-        end: Color::from_rgb8(38, 64, 186),
-    },
-    Backdrop {
-        start: Color::from_rgb8(255, 170, 94),
-        end: Color::from_rgb8(226, 64, 112),
-    },
-    Backdrop {
-        start: Color::from_rgb8(108, 212, 150),
-        end: Color::from_rgb8(24, 112, 96),
-    },
-    Backdrop {
-        start: Color::from_rgb8(255, 140, 190),
-        end: Color::from_rgb8(120, 104, 255),
-    },
-    Backdrop {
-        start: Color::from_rgb8(84, 88, 98),
-        end: Color::from_rgb8(26, 28, 34),
-    },
+        stops: [rgb(stops[0]), rgb(stops[1]), rgb(stops[2])],
+        glow: rgb(glow),
+    }
+}
+
+/// Bloom, Dusk, Lagoon, Ember, Meadow and Slate.
+#[expect(clippy::unreadable_literal, reason = "colours read as #RRGGBB")]
+pub const BACKDROPS: [Backdrop; 6] = [
+    backdrop([0x1B2A8F, 0x4D6BFF, 0xB58CFF], 0x8FD3FF),
+    backdrop([0x2A1446, 0x8E3B8A, 0xFF8A6B], 0xFFC48A),
+    backdrop([0x04394A, 0x0E8C8C, 0x7EE3C4], 0xC8FFF0),
+    backdrop([0x3A0D0D, 0xC2410C, 0xFDBA4D], 0xFFE29A),
+    backdrop([0x0F3D24, 0x3E9B4F, 0xC9E86A], 0xF0FFB8),
+    backdrop([0x15171C, 0x343843, 0x5B6170], 0x8A93A6),
 ];
+
+impl Backdrop {
+    /// Fills `area` with the backdrop.
+    pub fn paint(&self, scene: &mut vello::Scene, transform: Affine, area: &impl Shape) {
+        let bounds = area.bounding_box();
+        let (gradient, glow) = self.brushes(bounds);
+        scene.fill(Fill::NonZero, transform, &gradient, None, area);
+        scene.push_layer(
+            Fill::NonZero,
+            BlendMode::new(Mix::Screen, Compose::SrcOver),
+            1.0,
+            transform,
+            area,
+        );
+        scene.fill(Fill::NonZero, transform, &glow, None, area);
+        scene.pop_layer();
+    }
+
+    /// The gradient and the glow that paint this backdrop over `area`.
+    #[must_use]
+    pub fn brushes(&self, area: Rect) -> (Gradient, Gradient) {
+        let linear = Gradient::new_linear(area.origin(), Point::new(area.x1, area.y1))
+            .with_stops(self.stops);
+        let center = Point::new(area.x0 + area.width() * 0.8, area.y0 + area.height() * 0.12);
+        #[expect(clippy::cast_possible_truncation, reason = "a gradient radius")]
+        let radius = (area.width().max(area.height()) * 0.65) as f32;
+        let glow = Gradient::new_radial(center, radius)
+            .with_stops([self.glow.with_alpha(0.45), self.glow.with_alpha(0.0)]);
+        (linear, glow)
+    }
+}
 
 /// Padding around the screenshot, as a share of its longer side: small, medium, large.
 pub const PADDINGS: [f64; 3] = [0.04, 0.07, 0.11];
@@ -116,7 +145,7 @@ mod tests {
     #[test]
     fn backdrops_are_distinct_and_clamped() {
         for (index, backdrop) in BACKDROPS.iter().enumerate() {
-            assert_ne!(backdrop.start, backdrop.end);
+            assert_ne!(backdrop.stops[0], backdrop.stops[2]);
             for other in &BACKDROPS[index + 1..] {
                 assert_ne!(backdrop, other);
             }
@@ -125,6 +154,6 @@ mod tests {
             backdrop: 42,
             ..Beautify::default()
         };
-        assert_eq!(style.backdrop(), BACKDROPS[4]);
+        assert_eq!(style.backdrop(), BACKDROPS[BACKDROPS.len() - 1]);
     }
 }
