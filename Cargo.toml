@@ -11,6 +11,7 @@ repository = "https://github.com/KirDemorgan/glint"
 publish = false
 
 [workspace.dependencies]
+thiserror = "2.0.21"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 windows = "0.101.0"
