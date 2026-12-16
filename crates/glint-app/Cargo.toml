@@ -18,6 +18,7 @@ glint-output.workspace = true
 glint-overlay.workspace = true
 glint-platform.workspace = true
 glint-render.workspace = true
+glint-shell.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

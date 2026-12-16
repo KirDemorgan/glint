@@ -1,17 +1,26 @@
 #![windows_subsystem = "windows"]
 
+mod menu;
+
 use std::time::Instant;
 
 use glint_capture::Frame;
 use glint_overlay::{Outcome, Overlay, Renderers, SelectionSession};
-use glint_platform::{Point, Rect};
+use glint_platform::{Language, Point, Rect};
 use glint_render::Gpu;
+use glint_shell::{
+    Autostart, BACKGROUND_FLAG, HostWindow, HotkeyHook, Icon, Settings, ShellEvent, SingleInstance,
+    TrayIcon,
+};
+use menu::{Command, ShellText};
 use tracing_subscriber::EnvFilter;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
-use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+use windows::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, GetCursorPos, GetMessageW, MSG, PostQuitMessage, TranslateMessage,
+};
 
 #[derive(Debug, thiserror::Error)]
 enum AppError {
@@ -25,35 +34,220 @@ enum AppError {
     Overlay(#[from] glint_overlay::OverlayError),
     #[error(transparent)]
     Output(#[from] glint_output::OutputError),
+    #[error(transparent)]
+    Shell(#[from] glint_shell::ShellError),
 }
 
 fn main() {
     init_logging();
     enable_per_monitor_dpi();
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), "glint started");
+    let background = std::env::args().any(|arg| arg == BACKGROUND_FLAG);
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        background,
+        "glint started"
+    );
 
-    let gpu = match Gpu::new() {
-        Ok(gpu) => gpu,
+    let instance = match SingleInstance::claim("Glint") {
+        Ok(Some(instance)) => instance,
+        Ok(None) => {
+            let woken = HostWindow::wake_running_instance();
+            tracing::info!(woken, "another Glint is running; asked it to capture");
+            return;
+        }
         Err(error) => {
-            tracing::error!(%error, "GPU initialisation failed");
+            tracing::error!(%error, "cannot check for a running Glint");
             return;
         }
     };
-    let mut renderers = match Renderers::new(&gpu) {
-        Ok(renderers) => renderers,
-        Err(error) => {
-            tracing::error!(%error, "overlay renderer initialisation failed");
-            return;
+    match App::start(background) {
+        Ok(app) => app.run(),
+        Err(error) => tracing::error!(%error, "Glint could not start"),
+    }
+    drop(instance);
+}
+
+/// Glint while it waits in the notification area.
+struct App {
+    window: HostWindow,
+    tray: TrayIcon,
+    _icon: Icon,
+    _hook: Option<HotkeyHook>,
+    settings: Settings,
+    text: &'static ShellText,
+    gpu: Gpu,
+    renderers: Renderers,
+}
+
+impl App {
+    fn start(background: bool) -> Result<Self, AppError> {
+        let started = Instant::now();
+        let text = ShellText::for_language(Language::of_user_interface());
+        let settings = load_settings();
+        let hotkey = settings.capture_hotkey;
+
+        let window = HostWindow::create()?;
+        let icon = Icon::app(Icon::tray_size())?;
+        let tray = TrayIcon::add(&window, &icon, &text.tooltip(hotkey))?;
+        let hook = match HotkeyHook::install(vec![hotkey], &window) {
+            Ok(hook) => Some(hook),
+            Err(error) => {
+                tracing::error!(%error, "global hotkey unavailable");
+                tray.notify(text.hotkey_failed_title, &error.to_string());
+                None
+            }
+        };
+        refresh_autostart();
+        if !background {
+            tray.notify(text.started_title, &text.started(hotkey));
         }
-    };
-    match capture(&gpu, &mut renderers) {
-        Ok(Some(image)) => {
-            if let Err(error) = deliver(&image) {
-                tracing::error!(%error, "could not hand over the screenshot");
+        tracing::info!(elapsed = ?started.elapsed(), %hotkey, "tray ready");
+
+        let gpu = Gpu::new()?;
+        let renderers = Renderers::new(&gpu)?;
+        tracing::info!(elapsed = ?started.elapsed(), "renderer ready");
+        Ok(Self {
+            window,
+            tray,
+            _icon: icon,
+            _hook: hook,
+            settings,
+            text,
+            gpu,
+            renderers,
+        })
+    }
+
+    fn run(mut self) {
+        let mut message = MSG::default();
+        // SAFETY: the app's message loop; every window it serves belongs to this thread.
+        while unsafe { GetMessageW(&raw mut message, None, 0, 0) }.as_bool() {
+            // SAFETY: `message` was just filled by GetMessageW.
+            unsafe {
+                let _ = TranslateMessage(&raw const message);
+                DispatchMessageW(&raw const message);
+            }
+            for event in HostWindow::drain_events() {
+                self.handle(event);
             }
         }
-        Ok(None) => tracing::info!("capture cancelled"),
-        Err(error) => tracing::error!(%error, "capture failed"),
+        tracing::info!("glint exiting");
+    }
+
+    fn handle(&mut self, event: ShellEvent) {
+        match event {
+            ShellEvent::Hotkey(_) | ShellEvent::TrayActivated | ShellEvent::CaptureRequested => {
+                self.capture_and_deliver();
+                for event in events_after_capture(HostWindow::drain_events()) {
+                    self.handle(event);
+                }
+            }
+            ShellEvent::TrayMenu { x, y } => self.show_menu(x, y),
+            ShellEvent::TaskbarRestarted => {
+                if let Err(error) = self.tray.show() {
+                    tracing::warn!(%error, "could not restore the tray icon");
+                }
+            }
+        }
+    }
+
+    fn capture_and_deliver(&mut self) {
+        match capture(&self.gpu, &mut self.renderers) {
+            Ok(Some(image)) => {
+                if let Err(error) = deliver(&image) {
+                    tracing::error!(%error, "could not hand over the screenshot");
+                }
+            }
+            Ok(None) => tracing::info!("capture cancelled"),
+            Err(error) => tracing::error!(%error, "capture failed"),
+        }
+    }
+
+    fn show_menu(&mut self, x: i32, y: i32) {
+        let autostart = Autostart::glint().is_enabled().unwrap_or(false);
+        let entries = self.text.menu(self.settings.capture_hotkey, autostart);
+        let chosen = glint_shell::show_menu(&self.window, &entries, Some((x, y)));
+        match chosen.and_then(Command::from_id) {
+            Some(Command::Capture) => self.handle(ShellEvent::CaptureRequested),
+            Some(Command::OpenFolder) => {
+                let opened = glint_output::screenshots_folder()
+                    .map_err(AppError::from)
+                    .and_then(|folder| Ok(glint_shell::open_folder(&folder)?));
+                if let Err(error) = opened {
+                    tracing::error!(%error, "could not open the screenshots folder");
+                }
+            }
+            Some(Command::ToggleAutostart) => {
+                if let Err(error) = set_autostart(!autostart) {
+                    tracing::error!(%error, "could not change autostart");
+                }
+            }
+            // SAFETY: ends this thread's message loop.
+            Some(Command::Quit) => unsafe { PostQuitMessage(0) },
+            None => {}
+        }
+    }
+}
+
+/// Requests that arrive while the overlay is open are answered by that overlay, so only
+/// the other events survive it.
+fn events_after_capture(events: Vec<ShellEvent>) -> Vec<ShellEvent> {
+    events
+        .into_iter()
+        .filter(|event| {
+            !matches!(
+                event,
+                ShellEvent::Hotkey(_) | ShellEvent::TrayActivated | ShellEvent::CaptureRequested
+            )
+        })
+        .collect()
+}
+
+fn load_settings() -> Settings {
+    let path = match Settings::default_path() {
+        Ok(path) => path,
+        Err(error) => {
+            tracing::warn!(%error, "no settings folder; using defaults");
+            return Settings::default();
+        }
+    };
+    if !path.exists()
+        && let Err(error) = Settings::default().save(&path)
+    {
+        tracing::warn!(%error, path = %path.display(), "could not write default settings");
+    }
+    Settings::load(&path).unwrap_or_else(|error| {
+        tracing::warn!(%error, path = %path.display(), "settings unreadable; using defaults");
+        Settings::default()
+    })
+}
+
+fn set_autostart(enabled: bool) -> Result<(), AppError> {
+    let entry = Autostart::glint();
+    if enabled {
+        let exe = std::env::current_exe().map_err(glint_shell::ShellError::from)?;
+        entry.enable(&Autostart::command_for(&exe))?;
+    } else {
+        entry.disable()?;
+    }
+    tracing::info!(enabled, "autostart changed");
+    Ok(())
+}
+
+/// Keeps an enabled autostart entry pointing at this executable after it moves.
+fn refresh_autostart() {
+    let entry = Autostart::glint();
+    let Ok(Some(registered)) = entry.command() else {
+        return;
+    };
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let current = Autostart::command_for(&exe);
+    if registered != current
+        && let Err(error) = entry.enable(&current)
+    {
+        tracing::warn!(%error, "could not update the autostart entry");
     }
 }
 
@@ -144,6 +338,24 @@ mod tests {
             height: bounds.height(),
             pixels,
         }
+    }
+
+    #[test]
+    fn only_non_capture_events_survive_a_capture() {
+        let events = vec![
+            ShellEvent::Hotkey(0),
+            ShellEvent::TaskbarRestarted,
+            ShellEvent::CaptureRequested,
+            ShellEvent::TrayActivated,
+            ShellEvent::TrayMenu { x: 1, y: 2 },
+        ];
+        assert_eq!(
+            events_after_capture(events),
+            [
+                ShellEvent::TaskbarRestarted,
+                ShellEvent::TrayMenu { x: 1, y: 2 }
+            ]
+        );
     }
 
     #[test]
