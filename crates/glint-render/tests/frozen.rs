@@ -15,7 +15,7 @@ fn undimmed_frame_is_reproduced_pixel_for_pixel() {
 #[test]
 fn dim_darkens_color_in_gamma_space_and_keeps_alpha_opaque() {
     let source = checker().pixels;
-    let dimmed = composite(&checker(), 0.22, None);
+    let dimmed = composite(&checker(), 0.26, None);
     for (out, original) in dimmed
         .as_chunks::<4>()
         .0
@@ -23,7 +23,7 @@ fn dim_darkens_color_in_gamma_space_and_keeps_alpha_opaque() {
         .zip(source.as_chunks::<4>().0)
     {
         for channel in 0..3 {
-            let expected = f32::from(original[channel]) * 0.78;
+            let expected = f32::from(original[channel]) * 0.74;
             assert!(
                 (f32::from(out[channel]) - expected).abs() <= 1.0,
                 "{out:?} vs {original:?}"

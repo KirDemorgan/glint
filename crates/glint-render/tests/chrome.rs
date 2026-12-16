@@ -19,14 +19,15 @@ fn chrome(highlight: ChromeHighlight) -> Chrome {
         width: W,
         height: H,
         scale: 1.0,
-        dim: 0.22,
+        dim: 0.26,
         highlight,
         panels: None,
+        loupe: None,
     }
 }
 
 fn dimmed_gray() -> u8 {
-    (128.0_f32 * 0.78).round() as u8
+    (128.0_f32 * 0.74).round() as u8
 }
 
 fn near(actual: u8, expected: u8) -> bool {
@@ -164,8 +165,9 @@ fn with_panels(opacity: f32) -> (Vec<u8>, glint_render::PanelLayout) {
         width: PW,
         height: PH,
         scale: 1.0,
-        dim: 0.22,
+        dim: 0.26,
         highlight: ChromeHighlight::None,
+        loupe: None,
         panels: Some(PanelsView {
             layout: layout.clone(),
             selected: CaptureMode::Screenshot,
