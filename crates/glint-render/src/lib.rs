@@ -1,0 +1,29 @@
+//! GPU rendering for Glint overlays.
+//!
+//! Colors are kept in the same gamma-encoded space as the captured desktop: textures and render
+//! targets use non-sRGB formats, so translucent layers blend the way
+//! CSS and most design tools composite them.
+
+mod frozen;
+mod gpu;
+
+pub use frozen::{FrozenFrame, FrozenFrameRenderer};
+pub use gpu::Gpu;
+
+/// Pixel format of overlay render targets and captured frames on the GPU.
+pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
+
+/// Errors returned while setting up GPU rendering.
+#[derive(Debug, thiserror::Error)]
+pub enum RenderError {
+    #[error("no GPU adapter is available")]
+    NoAdapter(#[from] wgpu::RequestAdapterError),
+    #[error("the GPU refused to create a device")]
+    NoDevice(#[from] wgpu::RequestDeviceError),
+    #[error("cannot present to the window")]
+    Surface(#[from] wgpu::CreateSurfaceError),
+    #[error("the window surface does not support {TARGET_FORMAT:?}")]
+    UnsupportedSurface,
+}
+
+pub type Result<T> = std::result::Result<T, RenderError>;

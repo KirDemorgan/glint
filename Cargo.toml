@@ -11,12 +11,19 @@ repository = "https://github.com/KirDemorgan/glint"
 publish = false
 
 [workspace.dependencies]
+glint-capture = { path = "crates/glint-capture" }
+glint-overlay = { path = "crates/glint-overlay" }
 glint-platform = { path = "crates/glint-platform" }
+glint-render = { path = "crates/glint-render" }
 
+bytemuck = { version = "1.25.2", features = ["derive"] }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+pollster = "1.0.3"
+raw-window-handle = "0.6.2"
 thiserror = "2.0.21"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["dx12", "wgsl", "std"] }
 windows = "0.101.0"
 
 [workspace.lints.rust]

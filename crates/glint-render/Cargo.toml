@@ -1,0 +1,25 @@
+[package]
+name = "glint-render"
+description = "GPU rendering for Glint overlays"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+glint-capture.workspace = true
+glint-platform.workspace = true
+pollster.workspace = true
+raw-window-handle.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+wgpu.workspace = true
+
+[lints]
+workspace = true
