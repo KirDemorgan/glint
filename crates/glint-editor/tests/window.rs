@@ -2,7 +2,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use glint_capture::Frame;
-use glint_editor::{Control, EditorEvent, EditorText, EditorWindow, Placement, Shape};
+use glint_editor::{
+    Control, EditorEvent, EditorText, EditorWindow, Placement, Shape, StyleControl,
+};
 use glint_platform::{MonitorId, Rect};
 use glint_render::{ChromeRenderer, Gpu};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
@@ -62,6 +64,10 @@ fn pump(
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scripted session through the window"
+)]
 fn draws_with_keys_and_mouse_types_text_and_closes_when_nothing_is_unsaved() {
     // SAFETY: affects only this test thread.
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
@@ -128,6 +134,52 @@ fn draws_with_keys_and_mouse_types_text_and_closes_when_nothing_is_unsaved() {
     send(&window, WM_KEYDOWN, 0x1B, 0);
     assert_eq!(pump(&mut window, &gpu, &mut renderer), None);
     assert!(!window.is_asking(), "Escape keeps editing");
+
+    let center_of = |window: &EditorWindow, wanted: Control| {
+        window
+            .toolbar()
+            .controls
+            .iter()
+            .find(|(control, _)| *control == wanted)
+            .map(|(_, rect)| rect.center())
+            .unwrap()
+    };
+    let click = |window: &EditorWindow, x: f64, y: f64| {
+        send(window, WM_LBUTTONDOWN, 0, at(x as i32, y as i32));
+        send(window, WM_LBUTTONUP, 0, at(x as i32, y as i32));
+    };
+    let beautify = center_of(&window, Control::Beautify);
+    click(&window, beautify.x, beautify.y);
+    assert_eq!(pump(&mut window, &gpu, &mut renderer), None);
+    let swatch = window
+        .style_panel()
+        .expect("the panel opened")
+        .controls()
+        .iter()
+        .find(|(control, _)| *control == StyleControl::Backdrop(Some(2)))
+        .map(|(_, rect)| rect.center())
+        .unwrap();
+    click(&window, swatch.x, swatch.y);
+    assert_eq!(pump(&mut window, &gpu, &mut renderer), None);
+    assert_eq!(
+        window
+            .editor()
+            .document()
+            .contents
+            .beautify
+            .map(|style| style.backdrop),
+        Some(2)
+    );
+    click(&window, 5.0, 300.0);
+    assert_eq!(pump(&mut window, &gpu, &mut renderer), None);
+    assert!(
+        window.style_panel().is_none(),
+        "a click elsewhere closes the panel"
+    );
+    let undo_button = center_of(&window, Control::Undo);
+    click(&window, undo_button.x, undo_button.y);
+    assert_eq!(pump(&mut window, &gpu, &mut renderer), None);
+    assert_eq!(window.editor().document().contents.beautify, None);
 
     let undo = window
         .toolbar()

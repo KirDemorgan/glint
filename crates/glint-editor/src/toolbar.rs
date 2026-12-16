@@ -31,6 +31,8 @@ pub enum Control {
     Tool(Tool),
     Color(usize),
     Weight(usize),
+    /// Opens the backdrop, padding, corners and shadow panel.
+    Beautify,
     Undo,
     Redo,
     Copy,
@@ -39,12 +41,20 @@ pub enum Control {
 
 /// Which controls are active, for drawing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent on/off states of separate controls"
+)]
 pub struct ToolbarState {
     pub tool: Tool,
     pub color: usize,
     pub weight: usize,
     pub can_undo: bool,
     pub can_redo: bool,
+    /// The screenshot sits on a backdrop.
+    pub beautified: bool,
+    /// The presentation panel is open.
+    pub styling: bool,
     pub hovered: Option<Control>,
 }
 
@@ -91,6 +101,8 @@ impl Toolbar {
         action_slots.push(Slot::Divider);
         action_slots
             .extend((0..WEIGHTS.len()).map(|index| Slot::Control(Control::Weight(index), BUTTON)));
+        action_slots.push(Slot::Divider);
+        action_slots.push(Slot::Control(Control::Beautify, BUTTON));
         action_slots.push(Slot::Divider);
         action_slots.extend([Control::Undo, Control::Redo].map(|c| Slot::Control(c, BUTTON)));
         action_slots.push(Slot::Divider);
@@ -216,6 +228,7 @@ fn draw_control(
     let selected = match control {
         Control::Tool(tool) => tool == state.tool,
         Control::Weight(index) => index == state.weight,
+        Control::Beautify => state.beautified,
         _ => false,
     };
     let enabled = match control {
@@ -226,7 +239,9 @@ fn draw_control(
     let button = RoundedRect::from_rect(rect, 8.0 * s);
     if selected {
         scene.fill(Fill::NonZero, Affine::IDENTITY, ACCENT, None, &button);
-    } else if enabled && state.hovered == Some(control) {
+    } else if (enabled && state.hovered == Some(control))
+        || (control == Control::Beautify && state.styling)
+    {
         scene.fill(Fill::NonZero, Affine::IDENTITY, HOVER, None, &button);
     }
     let ink = if enabled {
@@ -262,6 +277,33 @@ fn draw_control(
         }
         Control::Undo | Control::Redo => {
             draw_history_icon(scene, center, s, ink, control == Control::Redo);
+        }
+        Control::Beautify | Control::Copy | Control::Save => {
+            draw_action_icon(scene, control, center, s, ink);
+        }
+    }
+}
+
+fn draw_action_icon(scene: &mut Scene, control: Control, center: Point, s: f64, ink: Color) {
+    match control {
+        Control::Beautify => {
+            let frame = Rect::from_center_size(center, (18.0 * s, 14.0 * s));
+            let pen = Stroke::new(1.6 * s);
+            scene.stroke(
+                &pen,
+                Affine::IDENTITY,
+                ink,
+                None,
+                &RoundedRect::from_rect(frame, 3.0 * s),
+            );
+            let picture = frame.inset(-3.5 * s);
+            scene.fill(
+                Fill::NonZero,
+                Affine::IDENTITY,
+                ink,
+                None,
+                &RoundedRect::from_rect(picture, 1.5 * s),
+            );
         }
         Control::Copy => {
             let back = RoundedRect::new(
@@ -299,6 +341,7 @@ fn draw_control(
             path.line_to(center + Vec2::new(8.0 * s, 3.0 * s));
             scene.stroke(&pen, Affine::IDENTITY, ink, None, &path);
         }
+        _ => {}
     }
 }
 
@@ -461,8 +504,8 @@ mod tests {
         assert!((toolbar.actions.center().x - 800.0).abs() <= 1.0);
         assert_eq!(toolbar.tools.y0, 12.0);
         assert_eq!(toolbar.actions.y1, 1000.0 - 12.0);
-        assert_eq!(toolbar.controls.len(), 11 + 8 + 3 + 4);
-        assert_eq!(toolbar.dividers.len(), 3);
+        assert_eq!(toolbar.controls.len(), 11 + 8 + 3 + 1 + 4);
+        assert_eq!(toolbar.dividers.len(), 4);
         for (control, rect) in &toolbar.controls {
             let bar = if matches!(control, Control::Tool(_)) {
                 toolbar.tools

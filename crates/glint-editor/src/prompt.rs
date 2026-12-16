@@ -191,12 +191,24 @@ impl Prompt {
             BODY.multiply_alpha(shown),
         );
 
+        self.draw_buttons(scene, &labels, card, s, shown);
+    }
+
+    fn draw_buttons(
+        &mut self,
+        scene: &mut Scene,
+        labels: &[(Choice, glint_render::Line); 3],
+        card: Rect,
+        s: f64,
+        shown: f32,
+    ) {
+        let width = card.width();
         self.buttons.clear();
         let inner = width - PADDING * 2.0 * s;
         let equal = ((inner - BUTTON_GAP * 2.0 * s) / 3.0).floor();
         let top = (card.y1 - PADDING * s - BUTTON_HEIGHT * s).round();
         let mut left = card.x0 + PADDING * s;
-        for (choice, label) in &labels {
+        for (choice, label) in labels {
             let rect = Rect::new(left, top, left + equal, top + (BUTTON_HEIGHT * s).round());
             let hovered = self.hovered == Some(*choice);
             let fill = match (choice, hovered) {
@@ -275,7 +287,9 @@ mod tests {
             .map(|(_, rect)| rect.width())
             .collect();
         assert!(
-            widths.windows(2).all(|pair| pair[0] == pair[1]),
+            widths
+                .windows(2)
+                .all(|pair| (pair[0] - pair[1]).abs() < 1e-9),
             "{widths:?}"
         );
         let row_left = prompt.buttons[0].1.x0;

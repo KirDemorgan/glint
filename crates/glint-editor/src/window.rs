@@ -33,6 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::prompt::{Choice, Prompt, PromptText};
+use crate::style_panel::{StyleControl, StylePanel, StyleText};
 use crate::toolbar::{Control, Toolbar, ToolbarState};
 use crate::view::{Camera, View};
 use crate::{Contents, Document, Editor, Handle, Modifiers, Overlay, Painter, Tool};
@@ -60,6 +61,7 @@ pub struct EditorText {
     pub saved: &'static str,
     pub save_failed: &'static str,
     pub prompt: PromptText,
+    pub style: StyleText,
 }
 
 impl EditorText {
@@ -74,6 +76,11 @@ impl EditorText {
             discard: "Don't save",
             cancel: "Cancel",
         },
+        style: StyleText {
+            padding: "Padding",
+            corners: "Corners",
+            shadow: "Shadow",
+        },
     };
     pub const RUSSIAN: Self = Self {
         copied: "Скопировано",
@@ -85,6 +92,11 @@ impl EditorText {
             save: "Сохранить",
             discard: "Не сохранять",
             cancel: "Отмена",
+        },
+        style: StyleText {
+            padding: "Отступ",
+            corners: "Углы",
+            shadow: "Тень",
         },
     };
 }
@@ -334,6 +346,10 @@ pub struct EditorWindow {
     pointer: Option<Point>,
     toast: Option<(String, Instant)>,
     prompt: Option<Prompt>,
+    style_panel: StylePanel,
+    styling: bool,
+    style_hovered: Option<StyleControl>,
+    style_pressed: Option<StyleControl>,
     closing: bool,
     last_frame: Instant,
     dirty: bool,
@@ -422,6 +438,10 @@ impl EditorWindow {
             pointer: None,
             toast: None,
             prompt: None,
+            style_panel: StylePanel::default(),
+            styling: false,
+            style_hovered: None,
+            style_pressed: None,
             closing: false,
             last_frame: Instant::now(),
             dirty: true,
@@ -453,6 +473,12 @@ impl EditorWindow {
     #[must_use]
     pub fn camera(&self) -> &Camera {
         &self.camera
+    }
+
+    /// The presentation panel, when it is open.
+    #[must_use]
+    pub fn style_panel(&self) -> Option<&StylePanel> {
+        self.styling.then_some(&self.style_panel)
     }
 
     /// Whether the "save changes?" sheet is up.
@@ -600,6 +626,17 @@ impl EditorWindow {
 
     fn pointer_down(&mut self, point: Point) {
         self.pointer = Some(point);
+        if self.styling {
+            self.dirty = true;
+            if self.style_panel.covers(point) {
+                self.style_pressed = self.style_panel.hit(point);
+                return;
+            }
+            if self.toolbar.hit(point) != Some(Control::Beautify) {
+                self.styling = false;
+                return;
+            }
+        }
         if self.space_held {
             self.panning = Some(Panning { last: point });
         } else if let Some(control) = self.toolbar.hit(point) {
@@ -631,10 +668,23 @@ impl EditorWindow {
             self.hovered = hovered;
             self.dirty = true;
         }
+        let style_hovered = self.style_panel.hit(point).filter(|_| self.styling);
+        if style_hovered != self.style_hovered {
+            self.style_hovered = style_hovered;
+            self.dirty = true;
+        }
         self.update_cursor();
     }
 
     fn pointer_up(&mut self, gpu: &Gpu, renderer: &mut ChromeRenderer, point: Point) {
+        if let Some(control) = self.style_pressed.take() {
+            if self.style_panel.hit(point) == Some(control) {
+                let current = self.editor.document().contents.beautify;
+                self.editor.set_beautify(control.apply(current));
+            }
+            self.dirty = true;
+            return;
+        }
         let panned = self.panning.take().is_some();
         if !panned && self.drawing {
             self.drawing = false;
@@ -687,6 +737,10 @@ impl EditorWindow {
             Control::Tool(tool) => self.editor.set_tool(tool),
             Control::Color(index) => self.editor.set_color(index),
             Control::Weight(index) => self.editor.set_weight(index),
+            Control::Beautify => {
+                self.styling = !self.styling;
+                self.layout_style_panel();
+            }
             Control::Undo => self.editor.undo(),
             Control::Redo => self.editor.redo(),
             Control::Copy => self.copy(gpu, renderer),
@@ -722,7 +776,9 @@ impl EditorWindow {
             (true, _) if key == VK_OEM_PLUS.0 => self.zoom_by(ZOOM_STEP),
             (true, _) if key == VK_OEM_MINUS.0 => self.zoom_by(1.0 / ZOOM_STEP),
             (false, _) if key == VK_ESCAPE.0 => {
-                if typing {
+                if self.styling {
+                    self.styling = false;
+                } else if typing {
                     self.editor.finish_text();
                 } else if self.editor.selected().is_some() {
                     self.editor.set_tool(self.editor.tool());
@@ -835,7 +891,12 @@ impl EditorWindow {
     fn update_cursor(&mut self) {
         let shape = match self.pointer {
             _ if self.space_held || self.panning.is_some() => IDC_HAND,
-            Some(point) if self.toolbar.covers(point) => IDC_ARROW,
+            Some(point)
+                if self.toolbar.covers(point)
+                    || (self.styling && self.style_panel.covers(point)) =>
+            {
+                IDC_ARROW
+            }
             Some(point) => {
                 self.sync_tolerance();
                 let image = self.view().to_image(point);
@@ -976,9 +1037,22 @@ impl EditorWindow {
                 weight: self.editor.weight(),
                 can_undo: self.editor.can_undo(),
                 can_redo: self.editor.can_redo(),
+                beautified: self.editor.document().contents.beautify.is_some(),
+                styling: self.styling,
                 hovered: self.hovered,
             },
         );
+        if self.styling {
+            self.layout_style_panel();
+            self.style_panel.draw(
+                &mut scene,
+                &mut self.typesetter,
+                self.text.style,
+                self.editor.document().contents.beautify,
+                self.style_hovered,
+                s,
+            );
+        }
         if let Some((message, shown_at)) = self.toast.clone() {
             self.draw_toast(&mut scene, &message, shown_at.elapsed());
         }
@@ -986,6 +1060,20 @@ impl EditorWindow {
             prompt.draw(&mut scene, &mut self.typesetter, (width, height), s);
         }
         scene
+    }
+
+    fn layout_style_panel(&mut self) {
+        let Some(anchor) = self
+            .toolbar
+            .controls
+            .iter()
+            .find(|(control, _)| *control == Control::Beautify)
+            .map(|(_, rect)| *rect)
+        else {
+            return;
+        };
+        let window = Rect::new(0.0, 0.0, f64::from(self.size.0), f64::from(self.size.1));
+        self.style_panel.layout(anchor, window, self.toolbar.scale);
     }
 
     fn draw_toast(&mut self, scene: &mut Scene, message: &str, age: Duration) {
