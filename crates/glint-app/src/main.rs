@@ -6,7 +6,8 @@ use std::time::Instant;
 
 use glint_capture::Frame;
 use glint_overlay::{Outcome, Overlay, Renderers, SelectionSession};
-use glint_platform::{Language, Point, Rect};
+use glint_platform::{Language, Monitor, Point, Rect};
+use glint_preview::{Preview, PreviewAction};
 use glint_render::Gpu;
 use glint_shell::{
     Autostart, BACKGROUND_FLAG, HostWindow, HotkeyHook, Icon, Settings, ShellEvent, SingleInstance,
@@ -77,6 +78,7 @@ struct App {
     text: &'static ShellText,
     gpu: Gpu,
     renderers: Renderers,
+    preview: Option<Preview>,
 }
 
 impl App {
@@ -115,6 +117,7 @@ impl App {
             text,
             gpu,
             renderers,
+            preview: None,
         })
     }
 
@@ -130,6 +133,7 @@ impl App {
             for event in HostWindow::drain_events() {
                 self.handle(event);
             }
+            self.update_preview();
         }
         tracing::info!("glint exiting");
     }
@@ -152,14 +156,62 @@ impl App {
     }
 
     fn capture_and_deliver(&mut self) {
+        self.preview = None;
         match capture(&self.gpu, &mut self.renderers) {
-            Ok(Some(image)) => {
-                if let Err(error) = deliver(&image) {
-                    tracing::error!(%error, "could not hand over the screenshot");
-                }
-            }
+            Ok(Some(image)) => match deliver(&image) {
+                Ok(path) => self.show_preview(&image, &path),
+                Err(error) => tracing::error!(%error, "could not hand over the screenshot"),
+            },
             Ok(None) => tracing::info!("capture cancelled"),
             Err(error) => tracing::error!(%error, "capture failed"),
+        }
+    }
+
+    fn show_preview(&mut self, image: &Frame, path: &std::path::Path) {
+        let monitors = match glint_platform::enumerate_monitors() {
+            Ok(monitors) => monitors,
+            Err(error) => {
+                tracing::warn!(%error, "no monitors for the preview card");
+                return;
+            }
+        };
+        let Some(monitor) = home_monitor(&monitors, image.bounds) else {
+            return;
+        };
+        let scale = f64::from(monitor.scale());
+        match Preview::show(
+            &self.gpu,
+            &mut self.renderers.chrome,
+            image,
+            path,
+            monitor.work_area,
+            scale,
+        ) {
+            Ok(preview) => {
+                let layout = preview.state().layout();
+                tracing::info!(
+                    origin = ?preview.origin(),
+                    card = ?layout.card,
+                    "preview card shown"
+                );
+                self.preview = Some(preview);
+            }
+            Err(error) => tracing::error!(%error, "could not show the preview card"),
+        }
+    }
+
+    fn update_preview(&mut self) {
+        let Some(preview) = &mut self.preview else {
+            return;
+        };
+        if let Some(PreviewAction::Open(path)) = preview.update() {
+            tracing::info!(path = %path.display(), "opening the screenshot");
+            if let Err(error) = glint_shell::open_path(&path) {
+                tracing::error!(%error, "could not open the screenshot");
+            }
+        }
+        if preview.is_finished() {
+            self.preview = None;
         }
     }
 
@@ -172,7 +224,7 @@ impl App {
             Some(Command::OpenFolder) => {
                 let opened = glint_output::screenshots_folder()
                     .map_err(AppError::from)
-                    .and_then(|folder| Ok(glint_shell::open_folder(&folder)?));
+                    .and_then(|folder| Ok(glint_shell::open_path(&folder)?));
                 if let Err(error) = opened {
                     tracing::error!(%error, "could not open the screenshots folder");
                 }
@@ -251,8 +303,24 @@ fn refresh_autostart() {
     }
 }
 
+/// The monitor showing most of `bounds`, where the preview card appears; the primary one when
+/// none shows any of it.
+fn home_monitor(monitors: &[Monitor], bounds: Rect) -> Option<&Monitor> {
+    let area = |monitor: &&Monitor| {
+        monitor.bounds.intersection(bounds).map_or(0, |shared| {
+            i64::from(shared.width()) * i64::from(shared.height())
+        })
+    };
+    monitors
+        .iter()
+        .filter(|monitor| area(monitor) > 0)
+        .max_by_key(area)
+        .or_else(|| monitors.iter().find(|monitor| monitor.is_primary))
+        .or(monitors.first())
+}
+
 /// Copies the screenshot to the clipboard and saves it to the Screenshots folder.
-fn deliver(image: &Frame) -> Result<(), AppError> {
+fn deliver(image: &Frame) -> Result<std::path::PathBuf, AppError> {
     let started = Instant::now();
     glint_output::copy_image(image)?;
     let copied = started.elapsed();
@@ -266,7 +334,7 @@ fn deliver(image: &Frame) -> Result<(), AppError> {
         total = ?started.elapsed(),
         "screenshot copied and saved"
     );
-    Ok(())
+    Ok(path)
 }
 
 /// The pixels the user picked, cut from the frozen frames and trimmed to the desktop.
@@ -338,6 +406,40 @@ mod tests {
             height: bounds.height(),
             pixels,
         }
+    }
+
+    fn monitor(bounds: Rect, is_primary: bool) -> Monitor {
+        Monitor {
+            id: MonitorId(bounds.left as isize),
+            device_name: String::new(),
+            bounds,
+            work_area: bounds,
+            dpi: 96,
+            refresh_hz: 60.0,
+            hdr_enabled: false,
+            is_primary,
+        }
+    }
+
+    #[test]
+    fn the_card_goes_to_the_monitor_showing_most_of_the_capture() {
+        let monitors = [
+            monitor(Rect::new(-1920, 363, 0, 1443), false),
+            monitor(Rect::new(0, 0, 2560, 1440), true),
+        ];
+        let mostly_left = Rect::new(-1000, 400, 200, 800);
+        assert_eq!(
+            home_monitor(&monitors, mostly_left).unwrap().bounds.left,
+            -1920
+        );
+        let mostly_right = Rect::new(-100, 400, 900, 800);
+        assert_eq!(
+            home_monitor(&monitors, mostly_right).unwrap().bounds.left,
+            0
+        );
+        let nowhere = Rect::new(9000, 9000, 9100, 9100);
+        assert!(home_monitor(&monitors, nowhere).unwrap().is_primary);
+        assert!(home_monitor(&[], mostly_left).is_none());
     }
 
     #[test]

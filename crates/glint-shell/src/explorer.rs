@@ -6,14 +6,14 @@ use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::{Result, ShellError};
 
-/// Opens `folder` in File Explorer.
-pub fn open_folder(folder: &Path) -> Result<()> {
+/// Opens a folder in File Explorer, or a file in its default app.
+pub fn open_path(path: &Path) -> Result<()> {
     // SAFETY: all strings outlive the call; ShellExecuteW does not keep them.
     let result = unsafe {
         ShellExecuteW(
             None,
             w!("open"),
-            &HSTRING::from(folder),
+            &HSTRING::from(path),
             PCWSTR::null(),
             PCWSTR::null(),
             SW_SHOWNORMAL,

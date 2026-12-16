@@ -17,6 +17,7 @@ glint-capture.workspace = true
 glint-output.workspace = true
 glint-overlay.workspace = true
 glint-platform.workspace = true
+glint-preview.workspace = true
 glint-render.workspace = true
 glint-shell.workspace = true
 thiserror.workspace = true

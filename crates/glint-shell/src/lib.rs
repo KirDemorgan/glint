@@ -11,7 +11,7 @@ mod settings;
 mod tray;
 
 pub use autostart::{Autostart, BACKGROUND_FLAG};
-pub use explorer::open_folder;
+pub use explorer::open_path;
 pub use hook::HotkeyHook;
 pub use hotkey::{Hotkey, HotkeyError, Modifiers};
 pub use icon::{Icon, app_icon_pixels};

@@ -274,6 +274,7 @@ dependencies = [
  "glint-output",
  "glint-overlay",
  "glint-platform",
+ "glint-preview",
  "glint-render",
  "glint-shell",
  "thiserror",
@@ -327,6 +328,19 @@ dependencies = [
 name = "glint-platform"
 version = "0.1.0"
 dependencies = [
+ "thiserror",
+ "tracing",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "glint-preview"
+version = "0.1.0"
+dependencies = [
+ "glint-capture",
+ "glint-motion",
+ "glint-platform",
+ "glint-render",
  "thiserror",
  "tracing",
  "windows 0.101.0",
