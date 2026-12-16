@@ -19,7 +19,6 @@ const EDGE: Color = Color::from_rgba8(255, 255, 255, 22);
 const SHADOW: Color = Color::from_rgba8(0, 0, 0, 110);
 const LABEL: Color = Color::from_rgba8(235, 235, 240, 200);
 const TRACK: Color = Color::from_rgba8(255, 255, 255, 18);
-const ACCENT: Color = Color::from_rgb8(10, 132, 255);
 const HOVER: Color = Color::from_rgba8(255, 255, 255, 30);
 
 /// A control of the presentation panel.
@@ -191,7 +190,13 @@ impl StylePanel {
                     }
                     let segment = RoundedRect::from_rect(rect.inset(-2.0 * s), 6.0 * s);
                     if selected {
-                        scene.fill(Fill::NonZero, Affine::IDENTITY, ACCENT, None, &segment);
+                        scene.fill(
+                            Fill::NonZero,
+                            Affine::IDENTITY,
+                            glint_render::theme().accent,
+                            None,
+                            &segment,
+                        );
                     } else if hovered == Some(*control) {
                         scene.fill(Fill::NonZero, Affine::IDENTITY, HOVER, None, &segment);
                     }
@@ -308,7 +313,11 @@ fn draw_switch(scene: &mut Scene, rect: Rect, on: bool, s: f64) {
     scene.fill(
         Fill::NonZero,
         Affine::IDENTITY,
-        if on { ACCENT } else { TRACK },
+        if on {
+            glint_render::theme().accent
+        } else {
+            TRACK
+        },
         None,
         &track,
     );

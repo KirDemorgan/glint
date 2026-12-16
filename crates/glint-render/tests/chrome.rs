@@ -95,8 +95,8 @@ fn a_window_highlight_tints_the_window_and_leaves_the_rest_dimmed() {
     );
     let [b, g, r, _] = pixel(&image, W, 200, 150);
     assert!(
-        b > 128 && r < 128 && g > r,
-        "inside is tinted blue, got bgr {b},{g},{r}"
+        b > 128 && b > r + 8,
+        "inside is tinted towards the accent, got bgr {b},{g},{r}"
     );
     let [b, g, r, _] = pixel(&image, W, 51, 150);
     assert!(

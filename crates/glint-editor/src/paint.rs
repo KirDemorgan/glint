@@ -18,7 +18,6 @@ use crate::{Annotation, AnnotationId, Beautify, Document, Handle, Shape};
 /// Mosaic block size in logical pixels; scaled by the capture's display scale.
 const PIXELATE_BLOCK: f64 = 12.0;
 const MARKER_OPACITY: f32 = 0.42;
-const SELECTION: Color = Color::from_rgb8(10, 132, 255);
 const TEXT_SHADOW: Color = Color::from_rgba8(0, 0, 0, 110);
 
 /// What the editor draws over the document while it is being edited.
@@ -329,7 +328,7 @@ fn paint_selection(scene: &mut Scene, annotation: &Annotation, view: Affine, pix
         scene.stroke(
             &Stroke::new(1.5 * pixel).with_dashes(0.0, [5.0 * pixel, 4.0 * pixel]),
             view,
-            SELECTION,
+            glint_render::theme().accent,
             None,
             &annotation.bounds().inflate(margin, margin),
         );
@@ -338,7 +337,7 @@ fn paint_selection(scene: &mut Scene, annotation: &Annotation, view: Affine, pix
     for (handle, at) in handles {
         let knob = Circle::new(at, 5.0 * pixel);
         let fill = if handle == Handle::Bend {
-            SELECTION
+            glint_render::theme().accent
         } else {
             Color::WHITE
         };
@@ -350,7 +349,13 @@ fn paint_selection(scene: &mut Scene, annotation: &Annotation, view: Affine, pix
             2.0 * pixel,
         );
         scene.fill(Fill::NonZero, view, fill, None, &knob);
-        scene.stroke(&Stroke::new(1.5 * pixel), view, SELECTION, None, &knob);
+        scene.stroke(
+            &Stroke::new(1.5 * pixel),
+            view,
+            glint_render::theme().accent,
+            None,
+            &knob,
+        );
     }
 }
 

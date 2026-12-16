@@ -28,7 +28,7 @@ pub use session::{CLICK_SLOP, DragModifiers, Highlight, MIN_REGION, Outcome, Sel
 use window::OverlayWindow;
 
 /// Opacity of the black layer over the frozen desktop.
-pub const DIM: f32 = 0.22;
+pub const DIM: f32 = 0.26;
 
 /// Blur radius of the frosted panel material, in logical points.
 const PANEL_BLUR: f32 = 30.0;

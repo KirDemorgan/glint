@@ -160,12 +160,14 @@ fn every_annotation_lands_on_the_export_and_the_overlay_does_not() {
             let [r, _, b, _] = with_frame[at..at + 4] else {
                 return false;
             };
-            r < 60 && b > 200
+            let accent = glint_render::theme().accent.to_rgba8();
+            (i32::from(r) - i32::from(accent.r)).abs() < 40
+                && (i32::from(b) - i32::from(accent.b)).abs() < 40
         })
     });
     assert!(
         accent_on_left_edge,
-        "the dashed selection frame is drawn in accent blue"
+        "the selection is drawn in the theme accent"
     );
 }
 

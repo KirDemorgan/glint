@@ -1,19 +1,27 @@
+use std::sync::LazyLock;
 use vello::kurbo::{
     Line, ParamCurve, ParamCurveExtrema, ParamCurveNearest, Point, QuadBez, Rect, Size, Vec2,
 };
+
+use glint_render::Oklch;
 use vello::peniko::Color;
 
-/// Annotation colours offered in the palette, in order.
-pub const PALETTE: [Color; 8] = [
-    Color::from_rgb8(255, 59, 48),
-    Color::from_rgb8(255, 149, 0),
-    Color::from_rgb8(255, 204, 0),
-    Color::from_rgb8(52, 199, 89),
-    Color::from_rgb8(10, 132, 255),
-    Color::from_rgb8(175, 82, 222),
-    Color::from_rgb8(255, 255, 255),
-    Color::from_rgb8(28, 28, 30),
-];
+/// Annotation colours offered in the palette, in order: red, orange, yellow, green, blue,
+/// violet, white and ink. The hues share one lightness and chroma band in OKLCH, so none of them
+/// shouts louder than the others; yellow sits higher because the eye reads it darker.
+pub static PALETTE: LazyLock<[Color; 8]> = LazyLock::new(|| {
+    [
+        Oklch::new(0.64, 0.24, 27.0),
+        Oklch::new(0.75, 0.19, 55.0),
+        Oklch::new(0.88, 0.18, 96.0),
+        Oklch::new(0.74, 0.21, 150.0),
+        Oklch::new(0.63, 0.21, 256.0),
+        Oklch::new(0.61, 0.25, 302.0),
+        Oklch::new(0.99, 0.0, 0.0),
+        Oklch::new(0.22, 0.012, 270.0),
+    ]
+    .map(Oklch::to_color)
+});
 
 /// Stroke weights in logical pixels; scaled by the capture's display scale.
 pub const WEIGHTS: [f64; 3] = [3.0, 6.0, 10.0];

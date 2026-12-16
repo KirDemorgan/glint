@@ -21,8 +21,6 @@ const SHADOW: Color = Color::from_rgba8(0, 0, 0, 140);
 const BODY: Color = Color::from_rgba8(235, 235, 240, 170);
 const BUTTON: Color = Color::from_rgba8(255, 255, 255, 20);
 const BUTTON_HOVER: Color = Color::from_rgba8(255, 255, 255, 36);
-const ACCENT: Color = Color::from_rgb8(10, 132, 255);
-const ACCENT_HOVER: Color = Color::from_rgb8(44, 151, 255);
 
 /// What the user answered when asked about unsaved changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -212,8 +210,8 @@ impl Prompt {
             let rect = Rect::new(left, top, left + equal, top + (BUTTON_HEIGHT * s).round());
             let hovered = self.hovered == Some(*choice);
             let fill = match (choice, hovered) {
-                (Choice::Save, false) => ACCENT,
-                (Choice::Save, true) => ACCENT_HOVER,
+                (Choice::Save, false) => glint_render::theme().accent,
+                (Choice::Save, true) => glint_render::theme().accent_hover,
                 (_, false) => BUTTON,
                 (_, true) => BUTTON_HOVER,
             };

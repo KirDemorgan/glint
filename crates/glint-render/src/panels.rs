@@ -36,7 +36,6 @@ const SHADOW: Color = Color::from_rgba8(0, 0, 0, 46);
 const LABEL: Color = Color::from_rgba8(255, 255, 255, 219);
 const SECONDARY: Color = Color::from_rgba8(255, 255, 255, 140);
 const UNAVAILABLE: Color = Color::from_rgba8(255, 255, 255, 92);
-const ACCENT: Color = Color::from_rgb8(10, 132, 255);
 
 const KEY_STYLE: TextStyle = TextStyle {
     size: 10.0,
@@ -385,7 +384,7 @@ fn draw_mode_button(
     let available = button.mode.is_available();
     let shape = RoundedRect::from_rect(button.rect, BUTTON_RADIUS * s);
     let background = if button.selected {
-        ACCENT.with_alpha(0.16)
+        crate::theme().accent.with_alpha(0.18)
     } else if button.hovered && available {
         Color::WHITE.with_alpha(0.08)
     } else {
@@ -396,7 +395,7 @@ fn draw_mode_button(
         scene.stroke(
             &Stroke::new(s),
             Affine::IDENTITY,
-            fade(ACCENT.with_alpha(0.48)),
+            fade(crate::theme().accent.with_alpha(0.55)),
             None,
             &RoundedRect::from_rect(button.rect.inset(-0.5 * s), (BUTTON_RADIUS - 0.5) * s),
         );
@@ -412,7 +411,7 @@ fn draw_mode_button(
         row_y + KEY_CHIP * s / 2.0,
     );
     let (chip_fill, key_ink) = if button.selected {
-        (ACCENT, Color::WHITE)
+        (crate::theme().accent, crate::theme().on_accent)
     } else {
         (Color::WHITE.with_alpha(0.11), ink)
     };

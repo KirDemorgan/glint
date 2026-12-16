@@ -475,6 +475,11 @@ impl EditorWindow {
         &self.camera
     }
 
+    /// Redraws on the next update, as after a theme change.
+    pub fn refresh(&mut self) {
+        self.dirty = true;
+    }
+
     /// The presentation panel, when it is open.
     #[must_use]
     pub fn style_panel(&self) -> Option<&StylePanel> {

@@ -7,10 +7,6 @@ use crate::panels::{self, PanelsView};
 use crate::text::{TextStyle, Typesetter};
 use crate::{FrozenFrame, Gpu, RenderError, Result};
 
-const ACCENT_RING: Color = Color::from_rgba8(46, 140, 255, 250);
-const ACCENT_GLOW: Color = Color::from_rgba8(46, 140, 255, 140);
-const WINDOW_TINT: Color = Color::from_rgba8(89, 158, 255, 36);
-const WINDOW_RING: Color = Color::from_rgba8(89, 158, 255, 242);
 const RING_WHITE: Color = Color::from_rgba8(255, 255, 255, 242);
 const BADGE_FILL: Color = Color::from_rgba8(0, 0, 0, 184);
 const BADGE_TEXT: Color = Color::WHITE;
@@ -122,14 +118,17 @@ impl ChromeRenderer {
                 self.scene.fill(
                     Fill::NonZero,
                     Affine::IDENTITY,
-                    WINDOW_TINT.multiply_alpha(opacity),
+                    crate::theme().glow.with_alpha(0.12).multiply_alpha(opacity),
                     None,
                     &ring,
                 );
                 self.scene.stroke(
                     &Stroke::new(2.5 * s),
                     Affine::IDENTITY,
-                    WINDOW_RING.multiply_alpha(opacity),
+                    crate::theme()
+                        .accent_hover
+                        .with_alpha(0.95)
+                        .multiply_alpha(opacity),
                     None,
                     &ring,
                 );
@@ -162,7 +161,7 @@ impl ChromeRenderer {
         self.scene.draw_blurred_rounded_rect(
             Affine::IDENTITY,
             outer,
-            ACCENT_GLOW,
+            crate::theme().glow.with_alpha(0.5),
             (SELECTION_RADIUS + 1.0) * s,
             GLOW_SIGMA * s,
         );
@@ -171,7 +170,7 @@ impl ChromeRenderer {
         self.scene.stroke(
             &Stroke::new(3.0 * s),
             Affine::IDENTITY,
-            ACCENT_RING,
+            crate::theme().accent,
             None,
             &RoundedRect::from_rect(outer, (SELECTION_RADIUS + 1.0) * s),
         );

@@ -10,6 +10,7 @@ mod frozen;
 mod gpu;
 mod panels;
 mod text;
+mod theme;
 
 pub use card::{CardLayout, CardPart, Thumbnail};
 pub use chrome::{Chrome, ChromeHighlight, ChromeRenderer, badge_frame};
@@ -18,6 +19,7 @@ pub use gpu::Gpu;
 pub use panels::{CaptureMode, PanelControl, PanelLayout, PanelText, PanelsView};
 pub use parley::FontWeight;
 pub use text::{Line, TextStyle, Typesetter};
+pub use theme::{Oklch, SIGNATURE_HUE, Theme, set_theme, theme};
 
 /// Pixel format of overlay render targets and captured frames on the GPU.
 pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;

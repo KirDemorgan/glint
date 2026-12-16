@@ -22,7 +22,6 @@ const PLATE_EDGE: Color = Color::from_rgba8(255, 255, 255, 22);
 const SHADOW: Color = Color::from_rgba8(0, 0, 0, 90);
 const ICON: Color = Color::from_rgba8(235, 235, 240, 255);
 const HOVER: Color = Color::from_rgba8(255, 255, 255, 22);
-const ACCENT: Color = Color::from_rgb8(10, 132, 255);
 const DISABLED_ALPHA: f32 = 0.32;
 
 /// A clickable element of the toolbars.
@@ -238,7 +237,13 @@ fn draw_control(
     };
     let button = RoundedRect::from_rect(rect, 8.0 * s);
     if selected {
-        scene.fill(Fill::NonZero, Affine::IDENTITY, ACCENT, None, &button);
+        scene.fill(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            glint_render::theme().accent,
+            None,
+            &button,
+        );
     } else if (enabled && state.hovered == Some(control))
         || (control == Control::Beautify && state.styling)
     {
