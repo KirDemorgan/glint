@@ -181,37 +181,13 @@ impl ChromeRenderer {
         self.scene.reset();
         build_card(&mut self.scene, layout, thumbnail, hovered);
 
-        let size = wgpu::Extent3d {
-            width: layout.window_width,
-            height: layout.window_height,
-            depth_or_array_layers: 1,
-        };
-        let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("preview card"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-        self.renderer
-            .render_to_texture(
-                &gpu.device,
-                &gpu.queue,
-                &self.scene,
-                &view,
-                &RenderParams {
-                    base_color: Color::TRANSPARENT,
-                    width: layout.window_width,
-                    height: layout.window_height,
-                    antialiasing_method: AaConfig::Area,
-                },
-            )
-            .map_err(|error| RenderError::Vector(error.to_string()))?;
-        let rgba = read_texture(gpu, &target, size);
+        let rgba = render_rgba(
+            &mut self.renderer,
+            gpu,
+            &self.scene,
+            layout.window_width,
+            layout.window_height,
+        )?;
         Ok(premultiplied_bgra(&rgba))
     }
 }
@@ -283,6 +259,83 @@ fn draw_close_button(scene: &mut vello::Scene, area: Rect, s: f64) {
         );
         scene.stroke(&cross, Affine::IDENTITY, Color::WHITE, None, &line);
     }
+}
+
+impl ChromeRenderer {
+    /// Renders `scene` into a `width` × `height` image and reads it back as straight-alpha RGBA,
+    /// top row first.
+    pub fn render_rgba(
+        &mut self,
+        gpu: &Gpu,
+        scene: &vello::Scene,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>> {
+        render_rgba(&mut self.renderer, gpu, scene, width, height)
+    }
+
+    /// Renders `scene` into a vello-compatible (`Rgba8Unorm`, storage) texture view.
+    pub fn render_to_view(
+        &mut self,
+        gpu: &Gpu,
+        scene: &vello::Scene,
+        view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+    ) -> Result<()> {
+        render_to_view(&mut self.renderer, gpu, scene, view, width, height)
+    }
+}
+
+fn render_to_view(
+    renderer: &mut vello::Renderer,
+    gpu: &Gpu,
+    scene: &vello::Scene,
+    view: &wgpu::TextureView,
+    width: u32,
+    height: u32,
+) -> Result<()> {
+    renderer
+        .render_to_texture(
+            &gpu.device,
+            &gpu.queue,
+            scene,
+            view,
+            &RenderParams {
+                base_color: Color::TRANSPARENT,
+                width,
+                height,
+                antialiasing_method: AaConfig::Area,
+            },
+        )
+        .map_err(|error| RenderError::Vector(error.to_string()))
+}
+
+fn render_rgba(
+    renderer: &mut vello::Renderer,
+    gpu: &Gpu,
+    scene: &vello::Scene,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>> {
+    let size = wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
+    let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("offscreen vector layer"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    render_to_view(renderer, gpu, scene, &view, width, height)?;
+    Ok(read_texture(gpu, &target, size))
 }
 
 fn read_texture(gpu: &Gpu, texture: &wgpu::Texture, size: wgpu::Extent3d) -> Vec<u8> {

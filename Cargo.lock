@@ -298,6 +298,10 @@ dependencies = [
 name = "glint-editor"
 version = "0.1.0"
 dependencies = [
+ "glint-capture",
+ "glint-platform",
+ "glint-render",
+ "image",
  "vello",
 ]
 

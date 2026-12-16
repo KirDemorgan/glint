@@ -16,6 +16,8 @@ pub use chrome::{Chrome, ChromeHighlight, ChromeRenderer, badge_frame};
 pub use frozen::{FrozenFrame, FrozenFrameRenderer, GlassPane, MAX_GLASS_PANES};
 pub use gpu::Gpu;
 pub use panels::{CaptureMode, PanelControl, PanelLayout, PanelText, PanelsView};
+pub use parley::FontWeight;
+pub use text::{Line, TextStyle, Typesetter};
 
 /// Pixel format of overlay render targets and captured frames on the GPU.
 pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;

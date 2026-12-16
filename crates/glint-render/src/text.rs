@@ -7,9 +7,9 @@ use vello::{Glyph, Scene};
 
 const FONT_STACK: &str = "\"Segoe UI Variable Text\", \"Segoe UI\", sans-serif";
 
-/// How a run of interface text is set, in logical points.
+/// How a run of text is set, in logical points.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct TextStyle {
+pub struct TextStyle {
     pub size: f32,
     pub weight: FontWeight,
     /// Equal-width digits, so changing numbers do not jitter.
@@ -17,11 +17,18 @@ pub(crate) struct TextStyle {
 }
 
 /// A single line of laid-out text, in physical pixels.
-pub(crate) struct Line {
+pub struct Line {
     layout: Layout<()>,
 }
 
+impl std::fmt::Debug for Line {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Line").field("size", &self.size()).finish()
+    }
+}
+
 impl Line {
+    #[must_use]
     pub fn size(&self) -> Size {
         Size::new(
             f64::from(self.layout.width()),
@@ -75,13 +82,26 @@ impl Line {
     }
 }
 
-/// Shapes interface text with the system UI font.
-pub(crate) struct Typesetter {
+/// Shapes text with the system UI font.
+pub struct Typesetter {
     fonts: FontContext,
     layouts: LayoutContext<()>,
 }
 
+impl std::fmt::Debug for Typesetter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Typesetter").finish_non_exhaustive()
+    }
+}
+
+impl Default for Typesetter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Typesetter {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             fonts: FontContext::new(),

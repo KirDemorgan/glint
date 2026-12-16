@@ -4,7 +4,9 @@
 mod document;
 mod editor;
 mod history;
+mod paint;
 
 pub use document::{Annotation, AnnotationId, Contents, Document, PALETTE, Shape, Style, WEIGHTS};
 pub use editor::{Editor, Modifiers, Tool};
 pub use history::History;
+pub use paint::{Overlay, Painter};
