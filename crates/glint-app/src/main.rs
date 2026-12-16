@@ -96,6 +96,7 @@ struct LastCapture {
 impl App {
     fn start(background: bool) -> Result<Self, AppError> {
         let started = Instant::now();
+        apply_accent();
         let text = ShellText::for_language(Language::of_user_interface());
         let settings = load_settings();
         let hotkey = settings.capture_hotkey;
@@ -166,6 +167,10 @@ impl App {
                 }
             }
             ShellEvent::TrayMenu { x, y } => self.show_menu(x, y),
+            ShellEvent::AppearanceChanged => {
+                apply_accent();
+                self.editors.iter_mut().for_each(EditorWindow::refresh);
+            }
             ShellEvent::TaskbarRestarted => {
                 if let Err(error) = self.tray.show() {
                     tracing::warn!(%error, "could not restore the tray icon");
@@ -316,6 +321,16 @@ fn events_after_capture(events: Vec<ShellEvent>) -> Vec<ShellEvent> {
             )
         })
         .collect()
+}
+
+/// Builds Glint's colours from the Windows accent the user has now.
+fn apply_accent() {
+    let accent = glint_platform::accent_color();
+    let theme = glint_render::Theme::from_accent(accent);
+    if theme != glint_render::theme() {
+        tracing::info!(?accent, "accent colour applied");
+    }
+    glint_render::set_theme(theme);
 }
 
 fn load_settings() -> Settings {

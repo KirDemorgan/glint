@@ -12,7 +12,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     FindWindowW, GetCursorPos, MF_CHECKED, MF_SEPARATOR, MF_STRING, PostMessageW, RegisterClassExW,
     RegisterWindowMessageW, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WINDOW_EX_STYLE, WM_APP, WM_CONTEXTMENU, WNDCLASSEXW, WS_OVERLAPPED,
+    TrackPopupMenu, WINDOW_EX_STYLE, WM_APP, WM_CONTEXTMENU, WM_DWMCOLORIZATIONCOLORCHANGED,
+    WM_SETTINGCHANGE, WNDCLASSEXW, WS_OVERLAPPED,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -38,6 +39,8 @@ pub enum ShellEvent {
     CaptureRequested,
     /// The global hotkey at this index of the installed list was pressed.
     Hotkey(usize),
+    /// The Windows accent colour or another appearance setting changed.
+    AppearanceChanged,
 }
 
 thread_local! {
@@ -76,6 +79,7 @@ pub(crate) fn classify(message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<S
         }
         WAKE => Some(ShellEvent::CaptureRequested),
         HOTKEY => Some(ShellEvent::Hotkey(wparam.0)),
+        WM_DWMCOLORIZATIONCOLORCHANGED | WM_SETTINGCHANGE => Some(ShellEvent::AppearanceChanged),
         _ if message == taskbar_created() && message != 0 => Some(ShellEvent::TaskbarRestarted),
         _ => None,
     }
@@ -344,6 +348,10 @@ mod tests {
         assert_eq!(
             classify(HOTKEY, WPARAM(2), LPARAM(0)),
             Some(ShellEvent::Hotkey(2))
+        );
+        assert_eq!(
+            classify(WM_DWMCOLORIZATIONCOLORCHANGED, WPARAM(0), LPARAM(0)),
+            Some(ShellEvent::AppearanceChanged)
         );
         assert_eq!(classify(0x0010, WPARAM(0), LPARAM(0)), None);
     }

@@ -3,12 +3,14 @@
 //! All coordinates are physical pixels in virtual-desktop space, which requires the process to be
 //! per-monitor DPI aware (v2) before any query runs.
 
+mod accent;
 mod display_config;
 mod geometry;
 mod language;
 mod monitor;
 mod window;
 
+pub use accent::accent_color;
 pub use geometry::{Point, Rect, Size};
 pub use language::Language;
 pub use monitor::{Monitor, MonitorId, enumerate_monitors};
