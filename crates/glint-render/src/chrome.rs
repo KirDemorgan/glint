@@ -57,6 +57,7 @@ pub struct ChromeRenderer {
     pub(crate) renderer: Renderer,
     pub(crate) scene: Scene,
     text: Typesetter,
+    pub(crate) lens: Option<crate::lens::LensPipeline>,
 }
 
 impl std::fmt::Debug for ChromeRenderer {
@@ -73,6 +74,7 @@ impl ChromeRenderer {
             renderer,
             scene: Scene::new(),
             text: Typesetter::new(),
+            lens: None,
         })
     }
 

@@ -15,7 +15,7 @@ const MAX_KERNEL_RADIUS: i32 = 48;
 /// Most glass panes one frame can carry.
 pub const MAX_GLASS_PANES: usize = 8;
 
-const FULLSCREEN_VERTEX: &str = r"
+pub(crate) const FULLSCREEN_VERTEX: &str = r"
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
     let uv = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
@@ -496,7 +496,7 @@ fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+pub(crate) fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -509,7 +509,7 @@ fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-fn bind_group_layout(
+pub(crate) fn bind_group_layout(
     device: &wgpu::Device,
     label: &str,
     entries: &[wgpu::BindGroupLayoutEntry],
@@ -562,7 +562,7 @@ fn pipeline(
     })
 }
 
-fn run_fullscreen_pass(
+pub(crate) fn run_fullscreen_pass(
     encoder: &mut wgpu::CommandEncoder,
     label: &str,
     target: &wgpu::TextureView,
