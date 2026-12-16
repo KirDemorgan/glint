@@ -16,7 +16,7 @@ pub const PALETTE: [Color; 8] = [
 ];
 
 /// Stroke weights in logical pixels; scaled by the capture's display scale.
-pub const WEIGHTS: [f64; 3] = [2.5, 4.5, 8.0];
+pub const WEIGHTS: [f64; 3] = [3.0, 6.0, 10.0];
 
 /// Text height relative to the stroke weight it is drawn with.
 const TEXT_SIZE_PER_WEIGHT: f64 = 5.0;

@@ -7,33 +7,35 @@ use std::time::{Duration, Instant};
 use glint_capture::Frame;
 use glint_render::{ChromeRenderer, FontWeight, Gpu, TextStyle, Typesetter};
 use vello::Scene;
-use vello::kurbo::{Affine, Point, Rect, RoundedRect, Stroke};
+use vello::kurbo::{Affine, BezPath, Point, Rect, RoundedRect, Stroke, Vec2};
 use vello::peniko::{Color, Fill};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
 };
-use windows::Win32::Graphics::Gdi::ValidateRect;
+use windows::Win32::Graphics::Gdi::{ScreenToClient, ValidateRect};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE,
-    VK_ESCAPE, VK_RETURN, VK_SHIFT,
+    GetKeyState, ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN,
+    VK_ESCAPE, VK_LEFT, VK_OEM_MINUS, VK_OEM_PLUS, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, HCURSOR, IDC_ARROW, IDC_CROSS,
-    IDC_IBEAM, IDC_SIZEALL, IDNO, IDYES, KillTimer, LoadCursorW, MB_ICONQUESTION, MB_YESNOCANCEL,
-    MINMAXINFO, MessageBoxW, RegisterClassExW, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetCursor,
-    SetForegroundWindow, SetTimer, SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE,
-    WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_TIMER, WNDCLASSEXW,
+    IDC_HAND, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE,
+    KillTimer, LoadCursorW, MINMAXINFO, RegisterClassExW, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
+    SetCursor, SetForegroundWindow, SetTimer, SetWindowPos, SetWindowTextW, ShowWindow,
+    WINDOW_EX_STYLE, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
+    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_TIMER, WNDCLASSEXW,
     WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
+use crate::prompt::{Choice, Prompt, PromptText};
 use crate::toolbar::{Control, Toolbar, ToolbarState};
-use crate::view::View;
-use crate::{Contents, Document, Editor, Modifiers, Overlay, Painter, Tool};
+use crate::view::{Camera, View};
+use crate::{Contents, Document, Editor, Handle, Modifiers, Overlay, Painter, Tool};
 
 const CLASS: PCWSTR = w!("GlintEditor");
 const BACKGROUND: Color = Color::from_rgb8(28, 28, 30);
@@ -41,9 +43,15 @@ const BACKGROUND: Color = Color::from_rgb8(28, 28, 30);
 const CAPTION: COLORREF = COLORREF(0x001E_1C1C);
 const CROP_DIM: Color = Color::from_rgba8(0, 0, 0, 150);
 const CANVAS_SHADOW: Color = Color::from_rgba8(0, 0, 0, 120);
-const TOAST_TIMER: usize = 1;
+const FRAME_TIMER: usize = 1;
 const TOAST_TIME: Duration = Duration::from_millis(1400);
 const MIN_SIZE: (f64, f64) = (720.0, 480.0);
+/// One notch of the wheel, as Windows reports it.
+const WHEEL_NOTCH: f64 = 120.0;
+/// Zoom change per wheel notch.
+const ZOOM_STEP: f64 = 1.2;
+/// Screen pixels scrolled per wheel notch, in logical pixels.
+const SCROLL_STEP: f64 = 60.0;
 
 /// Words the editor shows.
 #[derive(Debug)]
@@ -51,8 +59,7 @@ pub struct EditorText {
     pub copied: &'static str,
     pub saved: &'static str,
     pub save_failed: &'static str,
-    pub unsaved_title: &'static str,
-    pub unsaved_body: &'static str,
+    pub prompt: PromptText,
 }
 
 impl EditorText {
@@ -60,15 +67,25 @@ impl EditorText {
         copied: "Copied",
         saved: "Saved",
         save_failed: "Could not save",
-        unsaved_title: "Glint",
-        unsaved_body: "Save your changes to the screenshot?",
+        prompt: PromptText {
+            title: "Save changes?",
+            body: "Your edits to this screenshot are not saved yet.",
+            save: "Save",
+            discard: "Don't save",
+            cancel: "Cancel",
+        },
     };
     pub const RUSSIAN: Self = Self {
         copied: "Скопировано",
         saved: "Сохранено",
         save_failed: "Не удалось сохранить",
-        unsaved_title: "Glint",
-        unsaved_body: "Сохранить изменения в снимке?",
+        prompt: PromptText {
+            title: "Сохранить изменения?",
+            body: "Правки в этом снимке ещё не сохранены.",
+            save: "Сохранить",
+            discard: "Не сохранять",
+            cancel: "Отмена",
+        },
     };
 }
 
@@ -77,7 +94,21 @@ enum WindowInput {
     Down(Point),
     Move(Point),
     Up(Point),
-    Key { key: u16, ctrl: bool, shift: bool },
+    PanDown(Point),
+    PanUp,
+    Wheel {
+        at: Point,
+        delta: f64,
+        horizontal: bool,
+        ctrl: bool,
+        shift: bool,
+    },
+    Key {
+        key: u16,
+        ctrl: bool,
+        shift: bool,
+    },
+    KeyUp(u16),
     Char(char),
     Resized,
     Paint,
@@ -102,16 +133,33 @@ fn take_inputs(hwnd: HWND) -> Vec<WindowInput> {
     })
 }
 
-fn point(lparam: LPARAM) -> Point {
+fn words(lparam: LPARAM) -> (i16, i16) {
     #[expect(
         clippy::cast_possible_truncation,
-        reason = "signed words of the position"
+        reason = "signed words of a position"
     )]
-    let (x, y) = (
+    let words = (
         (lparam.0 & 0xFFFF) as i16,
         ((lparam.0 >> 16) & 0xFFFF) as i16,
     );
+    words
+}
+
+fn point(lparam: LPARAM) -> Point {
+    let (x, y) = words(lparam);
     Point::new(f64::from(x), f64::from(y))
+}
+
+/// Wheel messages carry screen coordinates; the editor works in client coordinates.
+fn client_point(hwnd: HWND, lparam: LPARAM) -> Point {
+    let (x, y) = words(lparam);
+    let mut point = POINT {
+        x: i32::from(x),
+        y: i32::from(y),
+    };
+    // SAFETY: converts a point for a live window.
+    let _ = unsafe { ScreenToClient(hwnd, &raw mut point) };
+    Point::new(f64::from(point.x), f64::from(point.y))
 }
 
 fn key_down(key: VIRTUAL_KEY) -> bool {
@@ -133,55 +181,81 @@ fn decode_char(unit: u16) -> Option<char> {
     char::from_u32(u32::from(unit))
 }
 
+fn classify(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<WindowInput> {
+    #[expect(clippy::cast_possible_truncation, reason = "the low word of wParam")]
+    let low = (wparam.0 & 0xFFFF) as u16;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the high word of wParam, signed"
+    )]
+    let wheel = f64::from(((wparam.0 >> 16) & 0xFFFF) as u16 as i16);
+    Some(match message {
+        WM_LBUTTONDOWN => WindowInput::Down(point(lparam)),
+        WM_LBUTTONUP => WindowInput::Up(point(lparam)),
+        WM_MBUTTONDOWN => WindowInput::PanDown(point(lparam)),
+        WM_MBUTTONUP => WindowInput::PanUp,
+        WM_MOUSEMOVE => WindowInput::Move(point(lparam)),
+        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => WindowInput::Wheel {
+            at: client_point(hwnd, lparam),
+            delta: wheel / WHEEL_NOTCH,
+            horizontal: message == WM_MOUSEHWHEEL,
+            ctrl: key_down(VK_CONTROL),
+            shift: key_down(VK_SHIFT),
+        },
+        WM_KEYDOWN => WindowInput::Key {
+            key: low,
+            ctrl: key_down(VK_CONTROL),
+            shift: key_down(VK_SHIFT),
+        },
+        WM_KEYUP => WindowInput::KeyUp(low),
+        WM_CHAR => WindowInput::Char(decode_char(low)?),
+        WM_SIZE => WindowInput::Resized,
+        WM_TIMER => WindowInput::Timer,
+        WM_CLOSE => WindowInput::Close,
+        _ => return None,
+    })
+}
+
 unsafe extern "system" fn window_proc(
     hwnd: HWND,
     message: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    let input = match message {
-        WM_LBUTTONDOWN => {
+    match message {
+        WM_LBUTTONDOWN | WM_MBUTTONDOWN => {
             // SAFETY: keeps drags going when the pointer leaves the window.
             unsafe { SetCapture(hwnd) };
-            Some(WindowInput::Down(point(lparam)))
         }
-        WM_LBUTTONUP => {
+        WM_LBUTTONUP | WM_MBUTTONUP => {
             // SAFETY: ends the capture taken on button down.
             let _ = unsafe { ReleaseCapture() };
-            Some(WindowInput::Up(point(lparam)))
         }
-        WM_MOUSEMOVE => Some(WindowInput::Move(point(lparam))),
-        WM_KEYDOWN => Some(WindowInput::Key {
-            key: (wparam.0 & 0xFFFF) as u16,
-            ctrl: key_down(VK_CONTROL),
-            shift: key_down(VK_SHIFT),
-        }),
-        WM_CHAR => decode_char((wparam.0 & 0xFFFF) as u16).map(WindowInput::Char),
-        WM_SIZE => Some(WindowInput::Resized),
         WM_PAINT => {
             // SAFETY: the editor repaints the whole window from its own state.
             let _ = unsafe { ValidateRect(Some(hwnd), None) };
-            Some(WindowInput::Paint)
+            INPUTS.with_borrow_mut(|inputs| inputs.push((hwnd.0 as isize, WindowInput::Paint)));
+            return LRESULT(0);
         }
-        WM_TIMER => Some(WindowInput::Timer),
-        WM_CLOSE => Some(WindowInput::Close),
         WM_ERASEBKGND => return LRESULT(1),
         WM_SETCURSOR if (lparam.0 & 0xFFFF) == 1 => {
             let cursor = CURSOR.get();
             if cursor != 0 {
-                // SAFETY: a shared system cursor loaded by `cursor_for`.
+                // SAFETY: a shared system cursor loaded by `update_cursor`.
                 unsafe { SetCursor(Some(HCURSOR(cursor as *mut _))) };
                 return LRESULT(1);
             }
-            None
         }
         WM_GETMINMAXINFO => {
             // SAFETY: lparam points at the MINMAXINFO for this window.
             unsafe {
                 let scale = f64::from(GetDpiForWindow(hwnd).max(96)) / 96.0;
                 let info = &mut *(lparam.0 as *mut MINMAXINFO);
-                info.ptMinTrackSize.x = (MIN_SIZE.0 * scale) as i32;
-                info.ptMinTrackSize.y = (MIN_SIZE.1 * scale) as i32;
+                #[expect(clippy::cast_possible_truncation, reason = "window sizes in pixels")]
+                {
+                    info.ptMinTrackSize.x = (MIN_SIZE.0 * scale) as i32;
+                    info.ptMinTrackSize.y = (MIN_SIZE.1 * scale) as i32;
+                }
             }
             return LRESULT(0);
         }
@@ -199,11 +273,12 @@ unsafe extern "system" fn window_proc(
                     SWP_NOZORDER | SWP_NOACTIVATE,
                 );
             }
-            Some(WindowInput::Resized)
+            INPUTS.with_borrow_mut(|inputs| inputs.push((hwnd.0 as isize, WindowInput::Resized)));
+            return LRESULT(0);
         }
-        _ => None,
-    };
-    if let Some(input) = input {
+        _ => {}
+    }
+    if let Some(input) = classify(hwnd, message, wparam, lparam) {
         INPUTS.with_borrow_mut(|inputs| inputs.push((hwnd.0 as isize, input)));
         return LRESULT(0);
     }
@@ -225,7 +300,17 @@ pub struct Placement {
     pub capture_scale: f64,
 }
 
+/// A drag that moves the view instead of drawing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Panning {
+    last: Point,
+}
+
 /// A window editing one screenshot.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent pointer, keyboard and redraw states"
+)]
 pub struct EditorWindow {
     hwnd: HWND,
     /// Dropped before the window is destroyed, in `Drop`.
@@ -237,13 +322,20 @@ pub struct EditorWindow {
     painter: Painter,
     typesetter: Typesetter,
     toolbar: Toolbar,
+    camera: Camera,
     path: PathBuf,
     text: &'static EditorText,
     saved: Contents,
     hovered: Option<Control>,
     pressed: Option<Control>,
     drawing: bool,
-    toast: Option<(&'static str, Instant)>,
+    panning: Option<Panning>,
+    space_held: bool,
+    pointer: Option<Point>,
+    toast: Option<(String, Instant)>,
+    prompt: Option<Prompt>,
+    closing: bool,
+    last_frame: Instant,
     dirty: bool,
 }
 
@@ -304,8 +396,7 @@ impl EditorWindow {
             }
         };
         let document = Document::new(frame.width, frame.height, placement.capture_scale);
-        let window_scale = window_scale(hwnd);
-        let window = Self {
+        let mut window = Self {
             hwnd,
             surface: Some(surface),
             layer: None,
@@ -317,15 +408,22 @@ impl EditorWindow {
             toolbar: Toolbar::layout(
                 f64::from(client_width),
                 f64::from(client_height),
-                window_scale,
+                window_scale(hwnd),
             ),
+            camera: Camera::default(),
             path: path.to_owned(),
             text,
             saved: Contents::default(),
             hovered: None,
             pressed: None,
             drawing: false,
+            panning: None,
+            space_held: false,
+            pointer: None,
             toast: None,
+            prompt: None,
+            closing: false,
+            last_frame: Instant::now(),
             dirty: true,
         };
         // SAFETY: shows the window this value owns.
@@ -333,7 +431,7 @@ impl EditorWindow {
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = SetForegroundWindow(hwnd);
         }
-        window.update_cursor(None);
+        window.update_cursor();
         Ok(window)
     }
 
@@ -352,43 +450,43 @@ impl EditorWindow {
         &self.toolbar
     }
 
+    #[must_use]
+    pub fn camera(&self) -> &Camera {
+        &self.camera
+    }
+
+    /// Whether the "save changes?" sheet is up.
+    #[must_use]
+    pub fn is_asking(&self) -> bool {
+        self.prompt.is_some()
+    }
+
     /// Handles what the window received, redraws when needed, and reports a close.
     pub fn update(&mut self, gpu: &Gpu, renderer: &mut ChromeRenderer) -> Option<EditorEvent> {
         for input in take_inputs(self.hwnd) {
-            match input {
-                WindowInput::Down(point) => self.pointer_down(point),
-                WindowInput::Move(point) => self.pointer_move(point),
-                WindowInput::Up(point) => self.pointer_up(gpu, renderer, point),
-                WindowInput::Key { key, ctrl, shift } => {
-                    if self.key(gpu, renderer, key, ctrl, shift) {
-                        return Some(EditorEvent::Closed);
-                    }
-                }
-                WindowInput::Char(character) => {
-                    if self.editor.typing().is_some() {
-                        let mut buffer = [0; 4];
-                        self.editor.type_text(character.encode_utf8(&mut buffer));
-                        self.dirty = true;
-                    }
-                }
-                WindowInput::Resized => self.resize(gpu),
-                WindowInput::Paint | WindowInput::Timer => self.dirty = true,
-                WindowInput::Close => {
-                    if self.close_requested(gpu, renderer) {
-                        return Some(EditorEvent::Closed);
-                    }
-                }
+            self.handle(gpu, renderer, input);
+            if self.closing {
+                return Some(EditorEvent::Closed);
             }
+        }
+        let now = Instant::now();
+        let elapsed = now - self.last_frame;
+        self.last_frame = now;
+        if let Some(prompt) = &mut self.prompt
+            && prompt.is_animating()
+        {
+            prompt.advance(elapsed);
+            self.dirty = true;
         }
         if self
             .toast
+            .as_ref()
             .is_some_and(|(_, shown)| shown.elapsed() > TOAST_TIME)
         {
             self.toast = None;
-            // SAFETY: stops this window's toast timer.
-            let _ = unsafe { KillTimer(Some(self.hwnd), TOAST_TIMER) };
             self.dirty = true;
         }
+        self.keep_timer();
         if self.dirty {
             if let Err(error) = self.render(gpu, renderer) {
                 tracing::error!(%error, "editor frame failed");
@@ -398,8 +496,83 @@ impl EditorWindow {
         None
     }
 
-    fn view(&self) -> View {
-        View::fit(self.shown_area(), self.toolbar.canvas)
+    fn handle(&mut self, gpu: &Gpu, renderer: &mut ChromeRenderer, input: WindowInput) {
+        if self.prompt.is_some() {
+            self.handle_prompt(gpu, renderer, input);
+            return;
+        }
+        match input {
+            WindowInput::Down(point) => self.pointer_down(point),
+            WindowInput::Move(point) => self.pointer_move(point),
+            WindowInput::Up(point) => self.pointer_up(gpu, renderer, point),
+            WindowInput::PanDown(point) => self.panning = Some(Panning { last: point }),
+            WindowInput::PanUp => self.panning = None,
+            WindowInput::Wheel {
+                at,
+                delta,
+                horizontal,
+                ctrl,
+                shift,
+            } => self.wheel(at, delta, horizontal, ctrl, shift),
+            WindowInput::Key { key, ctrl, shift } => self.key(gpu, renderer, key, ctrl, shift),
+            WindowInput::KeyUp(key) => {
+                if key == VK_SPACE.0 {
+                    self.space_held = false;
+                    self.update_cursor();
+                }
+            }
+            WindowInput::Char(character) => {
+                if self.editor.typing().is_some() {
+                    let mut buffer = [0; 4];
+                    self.editor.type_text(character.encode_utf8(&mut buffer));
+                    self.dirty = true;
+                }
+            }
+            WindowInput::Resized => self.resize(gpu),
+            WindowInput::Paint | WindowInput::Timer => self.dirty = true,
+            WindowInput::Close => self.request_close(),
+        }
+    }
+
+    fn handle_prompt(&mut self, gpu: &Gpu, renderer: &mut ChromeRenderer, input: WindowInput) {
+        let Some(prompt) = &mut self.prompt else {
+            return;
+        };
+        let choice = match input {
+            WindowInput::Move(point) => {
+                self.dirty |= prompt.pointer_moved(point);
+                None
+            }
+            WindowInput::Down(point) => {
+                prompt.pointer_down(point);
+                None
+            }
+            WindowInput::Up(point) => prompt.pointer_up(point),
+            WindowInput::Key { key, .. } if key == VK_RETURN.0 => Some(Choice::Save),
+            WindowInput::Key { key, .. } if key == VK_ESCAPE.0 => Some(Choice::Cancel),
+            WindowInput::Resized => {
+                self.resize(gpu);
+                None
+            }
+            WindowInput::Paint | WindowInput::Timer => {
+                self.dirty = true;
+                None
+            }
+            _ => None,
+        };
+        if let Some(choice) = choice {
+            self.answer(gpu, renderer, choice);
+        }
+    }
+
+    fn answer(&mut self, gpu: &Gpu, renderer: &mut ChromeRenderer, choice: Choice) {
+        self.prompt = None;
+        self.dirty = true;
+        self.closing = match choice {
+            Choice::Save => self.save(gpu, renderer),
+            Choice::Discard => true,
+            Choice::Cancel => false,
+        };
     }
 
     fn shown_area(&self) -> Rect {
@@ -411,27 +584,44 @@ impl EditorWindow {
         }
     }
 
+    fn view(&self) -> View {
+        self.camera.view(self.shown_area(), self.toolbar.canvas)
+    }
+
     fn modifiers() -> Modifiers {
         Modifiers {
             shift: key_down(VK_SHIFT),
         }
     }
 
+    fn sync_tolerance(&mut self) {
+        self.editor.tolerance = 6.0 / self.view().zoom;
+    }
+
     fn pointer_down(&mut self, point: Point) {
-        if let Some(control) = self.toolbar.hit(point) {
+        self.pointer = Some(point);
+        if self.space_held {
+            self.panning = Some(Panning { last: point });
+        } else if let Some(control) = self.toolbar.hit(point) {
             self.pressed = Some(control);
         } else if !self.toolbar.covers(point) {
-            let view = self.view();
-            self.editor.tolerance = 6.0 / view.zoom;
-            self.editor
-                .pointer_down(view.to_image(point), Self::modifiers());
+            self.sync_tolerance();
+            let image = self.view().to_image(point);
+            self.editor.pointer_down(image, Self::modifiers());
             self.drawing = true;
         }
         self.dirty = true;
     }
 
     fn pointer_move(&mut self, point: Point) {
-        if self.drawing {
+        self.pointer = Some(point);
+        if let Some(panning) = &mut self.panning {
+            let delta = point - panning.last;
+            panning.last = point;
+            self.camera
+                .pan(delta, self.shown_area(), self.toolbar.canvas);
+            self.dirty = true;
+        } else if self.drawing {
             let image = self.view().to_image(point);
             self.editor.pointer_move(image, Self::modifiers());
             self.dirty = true;
@@ -441,21 +631,55 @@ impl EditorWindow {
             self.hovered = hovered;
             self.dirty = true;
         }
-        self.update_cursor(Some(point));
+        self.update_cursor();
     }
 
     fn pointer_up(&mut self, gpu: &Gpu, renderer: &mut ChromeRenderer, point: Point) {
-        if self.drawing {
+        let panned = self.panning.take().is_some();
+        if !panned && self.drawing {
             self.drawing = false;
             let image = self.view().to_image(point);
             self.editor.pointer_up(image, Self::modifiers());
-        } else if let Some(control) = self.pressed.take()
+        } else if !panned
+            && let Some(control) = self.pressed.take()
             && self.toolbar.hit(point) == Some(control)
         {
             self.activate(gpu, renderer, control);
         }
         self.pressed = None;
         self.dirty = true;
+        self.update_cursor();
+    }
+
+    fn wheel(&mut self, at: Point, delta: f64, horizontal: bool, ctrl: bool, shift: bool) {
+        let (shown, canvas) = (self.shown_area(), self.toolbar.canvas);
+        if ctrl && !horizontal {
+            self.camera
+                .zoom_at(ZOOM_STEP.powf(delta), at, shown, canvas);
+            self.show_zoom();
+        } else {
+            let step = delta * SCROLL_STEP * self.toolbar.scale;
+            let along_x = horizontal != shift;
+            let pan = if along_x {
+                Vec2::new(if horizontal { -step } else { step }, 0.0)
+            } else {
+                Vec2::new(0.0, step)
+            };
+            self.camera.pan(pan, shown, canvas);
+        }
+        self.dirty = true;
+    }
+
+    fn zoom_by(&mut self, factor: f64) {
+        let canvas = self.toolbar.canvas;
+        self.camera
+            .zoom_at(factor, canvas.center(), self.shown_area(), canvas);
+        self.show_zoom();
+    }
+
+    fn show_zoom(&mut self) {
+        let percent = (self.view().zoom * 100.0).round();
+        self.show_toast(format!("{percent}%"));
     }
 
     fn activate(&mut self, gpu: &Gpu, renderer: &mut ChromeRenderer, control: Control) {
@@ -473,50 +697,66 @@ impl EditorWindow {
         self.dirty = true;
     }
 
-    /// Handles a key; returns whether the window should close.
-    fn key(
-        &mut self,
-        gpu: &Gpu,
-        renderer: &mut ChromeRenderer,
-        key: u16,
-        ctrl: bool,
-        shift: bool,
-    ) -> bool {
+    fn key(&mut self, gpu: &Gpu, renderer: &mut ChromeRenderer, key: u16, ctrl: bool, shift: bool) {
         self.dirty = true;
         let typing = self.editor.typing().is_some();
-        match (key, ctrl, shift) {
-            (k, true, false) if k == u16::from(b'Z') => self.editor.undo(),
-            (k, true, true) if k == u16::from(b'Z') => self.editor.redo(),
-            (k, true, _) if k == u16::from(b'Y') => self.editor.redo(),
-            (k, true, _) if k == u16::from(b'C') && !typing => self.copy(gpu, renderer),
-            (k, true, _) if k == u16::from(b'S') => {
+        let letter = |c: u8| key == u16::from(c);
+        match (ctrl, shift) {
+            (true, false) if letter(b'Z') => self.editor.undo(),
+            (true, true) if letter(b'Z') => self.editor.redo(),
+            (true, _) if letter(b'Y') => self.editor.redo(),
+            (true, _) if letter(b'C') && !typing => self.copy(gpu, renderer),
+            (true, _) if letter(b'S') => {
                 self.editor.finish_text();
                 self.save(gpu, renderer);
             }
-            (k, false, _) if k == VK_ESCAPE.0 => {
+            (true, _) if letter(b'0') => {
+                self.camera.fit();
+                self.show_zoom();
+            }
+            (true, _) if letter(b'1') => {
+                self.camera
+                    .actual_size(self.shown_area(), self.toolbar.canvas);
+                self.show_zoom();
+            }
+            (true, _) if key == VK_OEM_PLUS.0 => self.zoom_by(ZOOM_STEP),
+            (true, _) if key == VK_OEM_MINUS.0 => self.zoom_by(1.0 / ZOOM_STEP),
+            (false, _) if key == VK_ESCAPE.0 => {
                 if typing {
                     self.editor.finish_text();
                 } else if self.editor.selected().is_some() {
                     self.editor.set_tool(self.editor.tool());
                 } else {
-                    return self.close_requested(gpu, renderer);
+                    self.request_close();
                 }
             }
-            (k, false, _) if k == VK_RETURN.0 && typing => self.editor.finish_text(),
-            (k, false, _) if k == VK_BACK.0 && typing => self.editor.backspace(),
-            (k, false, _) if (k == VK_DELETE.0 || k == VK_BACK.0) && !typing => {
-                self.editor.delete_selected();
+            (false, _) if typing => {
+                if key == VK_RETURN.0 {
+                    self.editor.finish_text();
+                } else if key == VK_BACK.0 {
+                    self.editor.backspace();
+                }
             }
-            (k, false, false) if !typing => {
-                if let Some(tool) = tool_for_key(k) {
+            (false, _) if key == VK_SPACE.0 => {
+                self.space_held = true;
+                self.update_cursor();
+            }
+            (false, _) if key == VK_DELETE.0 || key == VK_BACK.0 => self.editor.delete_selected(),
+            (false, _) if nudge_for_key(key).is_some() => {
+                let step = if shift { 10.0 } else { 1.0 };
+                if let Some(direction) = nudge_for_key(key) {
+                    self.editor.nudge(direction * step);
+                }
+            }
+            (false, false) => {
+                if let Some(tool) = tool_for_key(key) {
                     self.editor.set_tool(tool);
-                } else if let Some(index) = color_for_key(k) {
+                } else if let Some(index) = color_for_key(key) {
                     self.editor.set_color(index);
                 }
             }
             _ => {}
         }
-        false
     }
 
     fn export(&mut self, gpu: &Gpu, renderer: &mut ChromeRenderer) -> Option<Frame> {
@@ -535,7 +775,7 @@ impl EditorWindow {
             return;
         };
         match glint_output::copy_image(&image) {
-            Ok(()) => self.show_toast(self.text.copied),
+            Ok(()) => self.show_toast(self.text.copied.to_owned()),
             Err(error) => tracing::error!(%error, "could not copy the edited screenshot"),
         }
     }
@@ -548,67 +788,72 @@ impl EditorWindow {
         match glint_output::replace_png(&image, &self.path) {
             Ok(()) => {
                 self.saved = self.editor.document().contents.clone();
-                self.show_toast(self.text.saved);
+                self.show_toast(self.text.saved.to_owned());
                 tracing::info!(path = %self.path.display(), "edited screenshot saved");
                 true
             }
             Err(error) => {
                 tracing::error!(%error, "could not save the edited screenshot");
-                self.show_toast(self.text.save_failed);
+                self.show_toast(self.text.save_failed.to_owned());
                 false
             }
         }
     }
 
-    /// Asks about unsaved changes; returns whether the window may close.
-    fn close_requested(&mut self, gpu: &Gpu, renderer: &mut ChromeRenderer) -> bool {
+    /// Closes at once when nothing is unsaved, otherwise asks first.
+    fn request_close(&mut self) {
         self.editor.finish_text();
+        self.drawing = false;
+        self.panning = None;
         if self.editor.document().contents == self.saved {
-            return true;
-        }
-        // SAFETY: a modal question owned by this window.
-        let answer = unsafe {
-            MessageBoxW(
-                Some(self.hwnd),
-                &HSTRING::from(self.text.unsaved_body),
-                &HSTRING::from(self.text.unsaved_title),
-                MB_YESNOCANCEL | MB_ICONQUESTION,
-            )
-        };
-        match answer {
-            IDYES => self.save(gpu, renderer),
-            IDNO => true,
-            _ => false,
+            self.closing = true;
+        } else {
+            self.prompt = Some(Prompt::new(self.text.prompt));
+            self.dirty = true;
         }
     }
 
-    fn show_toast(&mut self, message: &'static str) {
+    fn show_toast(&mut self, message: String) {
         self.toast = Some((message, Instant::now()));
-        // SAFETY: a timer on this window that wakes it to fade the toast out.
-        unsafe { SetTimer(Some(self.hwnd), TOAST_TIMER, 50, None) };
         self.dirty = true;
     }
 
-    fn update_cursor(&self, point: Option<Point>) {
-        let shape = match point {
+    /// Keeps a frame timer running while something on screen is still changing.
+    fn keep_timer(&self) {
+        let animating =
+            self.toast.is_some() || self.prompt.as_ref().is_some_and(Prompt::is_animating);
+        // SAFETY: a timer owned by this window.
+        unsafe {
+            if animating {
+                SetTimer(Some(self.hwnd), FRAME_TIMER, 16, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), FRAME_TIMER);
+            }
+        }
+    }
+
+    fn update_cursor(&mut self) {
+        let shape = match self.pointer {
+            _ if self.space_held || self.panning.is_some() => IDC_HAND,
             Some(point) if self.toolbar.covers(point) => IDC_ARROW,
-            Some(point) => match self.editor.tool() {
-                Tool::Select => {
-                    let image = self.view().to_image(point);
-                    if self
-                        .editor
-                        .document()
-                        .hit(image, 6.0 / self.view().zoom)
-                        .is_some()
-                    {
-                        IDC_SIZEALL
-                    } else {
-                        IDC_ARROW
-                    }
+            Some(point) => {
+                self.sync_tolerance();
+                let image = self.view().to_image(point);
+                let editor = &self.editor;
+                match editor.handle_at(image) {
+                    Some(handle) => handle_cursor(handle),
+                    None => match editor.tool() {
+                        Tool::Select
+                            if editor.document().hit(image, editor.tolerance).is_some() =>
+                        {
+                            IDC_SIZEALL
+                        }
+                        Tool::Select => IDC_ARROW,
+                        Tool::Text => IDC_IBEAM,
+                        _ => IDC_CROSS,
+                    },
                 }
-                Tool::Text => IDC_IBEAM,
-                _ => IDC_CROSS,
-            },
+            }
             None => IDC_ARROW,
         };
         // SAFETY: loads a shared system cursor.
@@ -695,8 +940,8 @@ impl EditorWindow {
 
     fn compose(&mut self) -> Scene {
         let mut scene = Scene::new();
-        let (width, height) = self.size;
-        let window = Rect::new(0.0, 0.0, f64::from(width), f64::from(height));
+        let (width, height) = (f64::from(self.size.0), f64::from(self.size.1));
+        let window = Rect::new(0.0, 0.0, width, height);
         scene.fill(Fill::NonZero, Affine::IDENTITY, BACKGROUND, None, &window);
 
         let view = self.view();
@@ -719,23 +964,7 @@ impl EditorWindow {
         self.painter
             .paint(&mut scene, self.editor.document(), view.transform, overlay);
         if cropping && let Some(crop) = self.editor.document().contents.crop {
-            let kept = view.to_screen(crop);
-            let mut outside = vello::kurbo::BezPath::new();
-            for rect in [shown, kept] {
-                outside.move_to((rect.x0, rect.y0));
-                outside.line_to((rect.x1, rect.y0));
-                outside.line_to((rect.x1, rect.y1));
-                outside.line_to((rect.x0, rect.y1));
-                outside.close_path();
-            }
-            scene.fill(Fill::EvenOdd, Affine::IDENTITY, CROP_DIM, None, &outside);
-            scene.stroke(
-                &Stroke::new(1.5 * s),
-                Affine::IDENTITY,
-                Color::WHITE,
-                None,
-                &kept,
-            );
+            dim_outside(&mut scene, shown, view.to_screen(crop), s);
         }
 
         self.toolbar.draw(
@@ -750,8 +979,11 @@ impl EditorWindow {
                 hovered: self.hovered,
             },
         );
-        if let Some((message, shown_at)) = self.toast {
-            self.draw_toast(&mut scene, message, shown_at.elapsed());
+        if let Some((message, shown_at)) = self.toast.clone() {
+            self.draw_toast(&mut scene, &message, shown_at.elapsed());
+        }
+        if let Some(prompt) = &mut self.prompt {
+            prompt.draw(&mut scene, &mut self.typesetter, (width, height), s);
         }
         scene
     }
@@ -765,7 +997,7 @@ impl EditorWindow {
             TextStyle {
                 size: 13.0,
                 weight: FontWeight::MEDIUM,
-                tabular: false,
+                tabular: true,
             },
             s,
         );
@@ -787,15 +1019,54 @@ impl EditorWindow {
     }
 }
 
+fn dim_outside(scene: &mut Scene, shown: Rect, kept: Rect, s: f64) {
+    let mut outside = BezPath::new();
+    for rect in [shown, kept] {
+        outside.move_to((rect.x0, rect.y0));
+        outside.line_to((rect.x1, rect.y0));
+        outside.line_to((rect.x1, rect.y1));
+        outside.line_to((rect.x0, rect.y1));
+        outside.close_path();
+    }
+    scene.fill(Fill::EvenOdd, Affine::IDENTITY, CROP_DIM, None, &outside);
+    scene.stroke(
+        &Stroke::new(1.5 * s),
+        Affine::IDENTITY,
+        Color::WHITE,
+        None,
+        &kept,
+    );
+}
+
 impl Drop for EditorWindow {
     fn drop(&mut self) {
         self.surface = None;
         // SAFETY: the surface presenting into the window is gone; the window is this value's.
         unsafe {
-            let _ = KillTimer(Some(self.hwnd), TOAST_TIMER);
+            let _ = KillTimer(Some(self.hwnd), FRAME_TIMER);
             let _ = DestroyWindow(self.hwnd);
         }
         let _ = take_inputs(self.hwnd);
+    }
+}
+
+fn handle_cursor(handle: Handle) -> PCWSTR {
+    match handle {
+        Handle::Box { x, y } if x == y => IDC_SIZENWSE,
+        Handle::Box { x, y } if x == -y => IDC_SIZENESW,
+        Handle::Box { x: 0, .. } => IDC_SIZENS,
+        Handle::Box { .. } => IDC_SIZEWE,
+        Handle::Start | Handle::End | Handle::Bend => IDC_SIZEALL,
+    }
+}
+
+fn nudge_for_key(key: u16) -> Option<Vec2> {
+    match key {
+        k if k == VK_LEFT.0 => Some(Vec2::new(-1.0, 0.0)),
+        k if k == VK_RIGHT.0 => Some(Vec2::new(1.0, 0.0)),
+        k if k == VK_UP.0 => Some(Vec2::new(0.0, -1.0)),
+        k if k == VK_DOWN.0 => Some(Vec2::new(0.0, 1.0)),
+        _ => None,
     }
 }
 
@@ -929,6 +1200,18 @@ mod tests {
     }
 
     #[test]
+    fn arrow_keys_nudge_and_handles_pick_matching_cursors() {
+        assert_eq!(nudge_for_key(VK_LEFT.0), Some(Vec2::new(-1.0, 0.0)));
+        assert_eq!(nudge_for_key(VK_DOWN.0), Some(Vec2::new(0.0, 1.0)));
+        assert_eq!(nudge_for_key(u16::from(b'A')), None);
+        assert_eq!(handle_cursor(Handle::Box { x: 1, y: 1 }), IDC_SIZENWSE);
+        assert_eq!(handle_cursor(Handle::Box { x: 1, y: -1 }), IDC_SIZENESW);
+        assert_eq!(handle_cursor(Handle::Box { x: 0, y: 1 }), IDC_SIZENS);
+        assert_eq!(handle_cursor(Handle::Box { x: -1, y: 0 }), IDC_SIZEWE);
+        assert_eq!(handle_cursor(Handle::Bend), IDC_SIZEALL);
+    }
+
+    #[test]
     fn characters_outside_the_bmp_are_joined() {
         assert_eq!(decode_char(u16::from(b'a')), Some('a'));
         assert_eq!(decode_char(0xD83D), None);
@@ -942,5 +1225,20 @@ mod tests {
             title(Path::new(r"C:\x\Screenshot 1.png")),
             "Screenshot 1.png — Glint"
         );
+    }
+
+    #[test]
+    fn both_languages_spell_out_the_prompt() {
+        for text in [&EditorText::ENGLISH, &EditorText::RUSSIAN] {
+            for words in [
+                text.prompt.title,
+                text.prompt.body,
+                text.prompt.save,
+                text.prompt.discard,
+                text.prompt.cancel,
+            ] {
+                assert_ne!(words, "");
+            }
+        }
     }
 }

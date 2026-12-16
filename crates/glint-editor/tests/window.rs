@@ -11,7 +11,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, SendMessageW, WM_CHAR, WM_CLOSE, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
 };
 
 fn frame() -> Frame {
@@ -107,6 +107,27 @@ fn draws_with_keys_and_mouse_types_text_and_closes_when_nothing_is_unsaved() {
         matches!(shapes[1], Shape::Text { text, .. } if text == "Hi 😀"),
         "{shapes:?}"
     );
+
+    assert!(window.camera().is_fitted());
+    send(
+        &window,
+        WM_MOUSEWHEEL,
+        (120usize.wrapping_neg() & 0xFFFF) << 16,
+        at(600, 400),
+    );
+    assert_eq!(pump(&mut window, &gpu, &mut renderer), None);
+    assert!(!window.camera().is_fitted(), "the wheel scrolls the view");
+
+    send(&window, WM_CLOSE, 0, 0);
+    assert_eq!(
+        pump(&mut window, &gpu, &mut renderer),
+        None,
+        "unsaved edits keep it open"
+    );
+    assert!(window.is_asking(), "and it asks inside the window");
+    send(&window, WM_KEYDOWN, 0x1B, 0);
+    assert_eq!(pump(&mut window, &gpu, &mut renderer), None);
+    assert!(!window.is_asking(), "Escape keeps editing");
 
     let undo = window
         .toolbar()

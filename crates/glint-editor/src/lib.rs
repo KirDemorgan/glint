@@ -21,5 +21,5 @@ pub use history::History;
 pub use paint::{Overlay, Painter};
 pub use prompt::{Choice, Prompt, PromptText};
 pub use toolbar::{Control, Toolbar, ToolbarState};
-pub use view::View;
+pub use view::{Camera, View, ZOOM_RANGE};
 pub use window::{EditorError, EditorEvent, EditorText, EditorWindow, Placement};
