@@ -2,7 +2,7 @@ use vello::kurbo::{Point, Rect, Vec2};
 
 use crate::document::{PALETTE, WEIGHTS};
 use crate::handles::{Handle, reshape, snap_angle, square};
-use crate::{AnnotationId, Contents, Document, History, Shape, Style};
+use crate::{AnnotationId, Beautify, Contents, Document, History, Shape, Style};
 
 /// Shapes smaller than this many image pixels on both sides are taken for stray clicks.
 const MIN_SHAPE: f64 = 3.0;
@@ -180,6 +180,17 @@ impl Editor {
         self.weight = index.min(WEIGHTS.len() - 1);
         let width = WEIGHTS[self.weight] * self.document.scale;
         self.restyle(|style| style.width = width);
+    }
+
+    /// Changes how the screenshot is presented, as one undoable step.
+    pub fn set_beautify(&mut self, beautify: Option<Beautify>) {
+        self.finish_text();
+        if self.document.contents.beautify == beautify {
+            return;
+        }
+        let before = self.document.contents.clone();
+        self.document.contents.beautify = beautify;
+        self.history.record(before);
     }
 
     fn restyle(&mut self, change: impl Fn(&mut Style)) {
@@ -641,6 +652,27 @@ mod tests {
                 rect: Rect::new(20.0, 10.0, 40.0, 30.0)
             }]
         );
+    }
+
+    #[test]
+    fn beautify_changes_the_canvas_and_undoes_in_one_step() {
+        let mut editor = editor();
+        assert_eq!(
+            editor.document().canvas(),
+            Rect::new(0.0, 0.0, 400.0, 300.0)
+        );
+        editor.set_beautify(Some(Beautify::default()));
+        editor.set_beautify(Some(Beautify::default()));
+        assert_eq!(
+            editor.document().canvas(),
+            Rect::new(-28.0, -28.0, 428.0, 328.0)
+        );
+        editor.set_beautify(None);
+        editor.undo();
+        assert!(editor.document().contents.beautify.is_some());
+        editor.undo();
+        assert_eq!(editor.document().contents.beautify, None);
+        assert!(!editor.can_undo(), "the repeated setting added no step");
     }
 
     #[test]

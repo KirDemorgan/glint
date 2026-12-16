@@ -1,6 +1,7 @@
 //! The screenshot editor: annotations drawn over a capture, with undo, and how pointer and
 //! keyboard input edits them.
 
+mod beautify;
 mod document;
 mod editor;
 mod handles;
@@ -11,6 +12,7 @@ mod toolbar;
 mod view;
 mod window;
 
+pub use beautify::{BACKDROPS, Backdrop, Beautify, PADDINGS, ROUNDINGS};
 pub use document::{
     Annotation, AnnotationId, Contents, Document, PALETTE, Shape, Style, WEIGHTS, arrow_curve,
     arrow_middle,

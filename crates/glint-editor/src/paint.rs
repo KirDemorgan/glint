@@ -8,12 +8,12 @@ use vello::kurbo::{
     QuadBez, Rect, RoundedRect, Stroke, Vec2,
 };
 use vello::peniko::{
-    BlendMode, Blob, Color, Compose, Fill, ImageAlphaType, ImageBrush, ImageData, ImageFormat,
-    ImageQuality, Mix,
+    BlendMode, Blob, Color, Compose, Fill, Gradient, ImageAlphaType, ImageBrush, ImageData,
+    ImageFormat, ImageQuality, Mix,
 };
 
 use crate::document::arrow_curve;
-use crate::{Annotation, AnnotationId, Document, Handle, Shape};
+use crate::{Annotation, AnnotationId, Beautify, Document, Handle, Shape};
 
 /// Mosaic block size in logical pixels; scaled by the capture's display scale.
 const PIXELATE_BLOCK: f64 = 12.0;
@@ -79,7 +79,16 @@ impl Painter {
         } else {
             document.visible()
         };
-        scene.push_clip_layer(Fill::NonZero, view, &visible);
+        let beautify = document.contents.beautify.filter(|_| !overlay.whole_image);
+        let radius = beautify.map_or(0.0, |style| style.radius_for(visible));
+        if let Some(style) = beautify {
+            paint_backdrop(scene, style, visible, radius, view);
+        }
+        scene.push_clip_layer(
+            Fill::NonZero,
+            view,
+            &RoundedRect::from_rect(visible, radius),
+        );
         scene.draw_image(&ImageBrush::new(self.image.clone()), view);
         let mut used = Vec::new();
         for annotation in &document.contents.annotations {
@@ -261,7 +270,7 @@ impl Painter {
         renderer: &mut ChromeRenderer,
         document: &Document,
     ) -> glint_render::Result<Frame> {
-        let visible = document.visible();
+        let visible = document.canvas();
         let left = visible.x0.round();
         let top = visible.y0.round();
         let width = (visible.width().round() as u32).max(1);
@@ -293,6 +302,25 @@ impl Painter {
             height,
             pixels,
         })
+    }
+}
+
+/// The gradient around the screenshot and the soft shadow under it.
+fn paint_backdrop(scene: &mut Scene, style: Beautify, image: Rect, radius: f64, view: Affine) {
+    let canvas = style.canvas_for(image);
+    let backdrop = style.backdrop();
+    let gradient = Gradient::new_linear(canvas.origin(), Point::new(canvas.x1, canvas.y1))
+        .with_stops([backdrop.start, backdrop.end]);
+    scene.fill(Fill::NonZero, view, &gradient, None, &canvas);
+    if style.shadow {
+        let padding = style.padding_for(image);
+        scene.draw_blurred_rounded_rect(
+            view * Affine::translate((0.0, padding * 0.12)),
+            image,
+            Color::from_rgba8(0, 0, 0, 100),
+            radius,
+            padding * 0.3,
+        );
     }
 }
 

@@ -202,6 +202,8 @@ pub struct Contents {
     pub annotations: Vec<Annotation>,
     /// The part of the image that is kept, or all of it.
     pub crop: Option<Rect>,
+    /// The backdrop the kept part is presented on, if any.
+    pub beautify: Option<crate::Beautify>,
 }
 
 /// A screenshot and everything drawn over it.
@@ -236,6 +238,15 @@ impl Document {
     #[must_use]
     pub fn visible(&self) -> Rect {
         self.contents.crop.unwrap_or_else(|| self.bounds())
+    }
+
+    /// Everything the exported picture shows: the visible part and its backdrop.
+    #[must_use]
+    pub fn canvas(&self) -> Rect {
+        let visible = self.visible();
+        self.contents
+            .beautify
+            .map_or(visible, |style| style.canvas_for(visible))
     }
 
     pub fn add(&mut self, shape: Shape, style: Style) -> AnnotationId {

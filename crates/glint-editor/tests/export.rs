@@ -168,3 +168,52 @@ fn every_annotation_lands_on_the_export_and_the_overlay_does_not() {
         "the dashed selection frame is drawn in accent blue"
     );
 }
+
+#[test]
+fn beautify_puts_the_capture_on_a_padded_gradient_with_round_corners() {
+    let source = gradient(400, 200);
+    let mut editor = Editor::new(Document::new(400, 200, 1.0));
+    editor.set_beautify(Some(glint_editor::Beautify::default()));
+
+    let gpu = Gpu::new().expect("a DX12 adapter is available");
+    let mut renderer = ChromeRenderer::new(&gpu).unwrap();
+    let mut painter = Painter::new(source.clone());
+    let image = painter
+        .export(&gpu, &mut renderer, editor.document())
+        .unwrap();
+    assert_eq!(
+        (image.width, image.height),
+        (456, 256),
+        "28 px of padding on each side"
+    );
+
+    let ocean = glint_editor::BACKDROPS[0];
+    let start = ocean.start.to_rgba8();
+    let corner = pixel(&image, 0, 0);
+    assert!(
+        (i32::from(corner[2]) - i32::from(start.r)).abs() <= 4
+            && (i32::from(corner[0]) - i32::from(start.b)).abs() <= 4,
+        "the gradient starts top-left: {corner:?}"
+    );
+    assert_ne!(
+        pixel(&image, 455, 255),
+        corner,
+        "and changes towards bottom-right"
+    );
+    assert_eq!(
+        pixel(&image, 28 + 200, 28 + 100),
+        pixel(&source, 200, 100),
+        "the capture itself"
+    );
+    assert_ne!(
+        pixel(&image, 29, 29),
+        pixel(&source, 1, 1),
+        "its corner is rounded off"
+    );
+    let below = pixel(&image, 228, 28 + 200 + 4);
+    let beside = pixel(&image, 228, 2);
+    assert!(
+        below[0] < beside[0] || below[1] < beside[1],
+        "a shadow under it: {below:?} vs {beside:?}"
+    );
+}

@@ -72,6 +72,10 @@ fn main() {
     editor.type_text("Привет, Glint!");
     editor.finish_text();
 
+    editor.set_beautify(Some(glint_editor::Beautify {
+        backdrop: 3,
+        ..glint_editor::Beautify::default()
+    }));
     let gpu = Gpu::new().expect("GPU");
     let mut renderer = ChromeRenderer::new(&gpu).expect("renderer");
     let mut painter = Painter::new(frame);

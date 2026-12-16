@@ -580,7 +580,7 @@ impl EditorWindow {
         if self.editor.tool() == Tool::Crop {
             document.bounds()
         } else {
-            document.visible()
+            document.canvas()
         }
     }
 

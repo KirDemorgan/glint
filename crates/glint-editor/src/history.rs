@@ -60,8 +60,8 @@ mod tests {
 
     fn cropped(width: f64) -> Contents {
         Contents {
-            annotations: Vec::new(),
             crop: Some(Rect::new(0.0, 0.0, width, 10.0)),
+            ..Contents::default()
         }
     }
 
