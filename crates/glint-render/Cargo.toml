@@ -12,13 +12,18 @@ publish.workspace = true
 bytemuck.workspace = true
 glint-capture.workspace = true
 glint-platform.workspace = true
+parley.workspace = true
 pollster.workspace = true
 raw-window-handle.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+vello.workspace = true
 wgpu.workspace = true
 
 [dev-dependencies]
+image.workspace = true
+windows = { workspace = true, features = ["Win32_UI_HiDpi"] }
+vello.workspace = true
 wgpu.workspace = true
 
 [lints]

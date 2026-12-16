@@ -3,6 +3,9 @@ use glint_capture::Frame;
 
 use crate::{Gpu, TARGET_FORMAT};
 
+/// Format vello renders the overlay layer in; it stores straight (not premultiplied) alpha.
+const OVERLAY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
 const SHADER: &str = r"
 struct Params {
     dim: f32,
@@ -10,6 +13,7 @@ struct Params {
 
 @group(0) @binding(0) var frame: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> params: Params;
+@group(0) @binding(2) var overlay: texture_2d<f32>;
 
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
@@ -21,8 +25,9 @@ fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
 fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let last = vec2<i32>(textureDimensions(frame)) - 1;
     let texel = min(vec2<i32>(position.xy), last);
-    let color = textureLoad(frame, texel, 0);
-    return vec4<f32>(color.rgb * (1.0 - params.dim), 1.0);
+    let base = textureLoad(frame, texel, 0).rgb * (1.0 - params.dim);
+    let layer = textureLoad(overlay, texel, 0);
+    return vec4<f32>(mix(base, layer.rgb, layer.a), 1.0);
 }
 ";
 
@@ -38,6 +43,15 @@ struct Params {
 pub struct FrozenFrame {
     bind_group: wgpu::BindGroup,
     params: wgpu::Buffer,
+    overlay: wgpu::TextureView,
+}
+
+impl FrozenFrame {
+    /// The transparent layer composited over the frame, drawn by [`crate::ChromeRenderer`].
+    #[must_use]
+    pub fn overlay_view(&self) -> &wgpu::TextureView {
+        &self.overlay
+    }
 }
 
 /// Draws a frozen desktop image pixel for pixel, darkened by a uniform dim.
@@ -75,6 +89,16 @@ impl FrozenFrameRenderer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
                         min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
                     },
                     count: None,
                 },
@@ -145,6 +169,19 @@ impl FrozenFrameRenderer {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let overlay = gpu
+            .device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("overlay layer"),
+                size: texture.size(),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: OVERLAY_FORMAT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&wgpu::TextureViewDescriptor::default());
         let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("frozen frame"),
             layout: &self.layout,
@@ -157,9 +194,17 @@ impl FrozenFrameRenderer {
                     binding: 1,
                     resource: params.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&overlay),
+                },
             ],
         });
-        FrozenFrame { bind_group, params }
+        FrozenFrame {
+            bind_group,
+            params,
+            overlay,
+        }
     }
 
     /// Records a pass that fills `target` with the frame, darkened by `dim` in `0.0..=1.0`.

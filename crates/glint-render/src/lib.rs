@@ -4,9 +4,11 @@
 //! targets use non-sRGB formats, so translucent layers blend the way
 //! CSS and most design tools composite them.
 
+mod chrome;
 mod frozen;
 mod gpu;
 
+pub use chrome::{Chrome, ChromeHighlight, ChromeRenderer, badge_frame};
 pub use frozen::{FrozenFrame, FrozenFrameRenderer};
 pub use gpu::Gpu;
 
@@ -22,6 +24,8 @@ pub enum RenderError {
     NoDevice(#[from] wgpu::RequestDeviceError),
     #[error("cannot present to the window")]
     Surface(#[from] wgpu::CreateSurfaceError),
+    #[error("vector renderer failed: {0}")]
+    Vector(String),
     #[error("the window surface does not support {TARGET_FORMAT:?}")]
     UnsupportedSurface,
 }
