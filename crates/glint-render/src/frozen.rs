@@ -133,7 +133,6 @@ impl FrozenFrameRenderer {
                 format: TARGET_FORMAT,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
-                texture_binding_view_dimension: None,
             },
             wgpu::util::TextureDataOrder::LayerMajor,
             &frame.pixels,
