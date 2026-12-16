@@ -41,8 +41,11 @@ pub struct Chrome {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ChromeHighlight {
     None,
-    /// A window that a click would capture.
-    Window(Rect),
+    /// A window that a click would capture, faded in by `opacity`.
+    Window {
+        frame: Rect,
+        opacity: f32,
+    },
     /// A region being dragged, labelled with its size.
     Region {
         rect: Rect,
@@ -104,15 +107,30 @@ impl ChromeRenderer {
                 self.scene
                     .fill(Fill::NonZero, Affine::IDENTITY, dim, None, &bounds);
             }
-            ChromeHighlight::Window(frame) => {
+            ChromeHighlight::Window { frame, opacity } => {
+                let opacity = opacity.clamp(0.0, 1.0);
                 self.fill_outside(bounds, &frame.to_path(0.1), dim);
+                if opacity < 1.0 {
+                    self.scene.fill(
+                        Fill::NonZero,
+                        Affine::IDENTITY,
+                        dim.multiply_alpha(1.0 - opacity),
+                        None,
+                        frame,
+                    );
+                }
                 let ring = RoundedRect::from_rect(frame.inset(-1.25 * s), WINDOW_RADIUS * s);
-                self.scene
-                    .fill(Fill::NonZero, Affine::IDENTITY, WINDOW_TINT, None, &ring);
+                self.scene.fill(
+                    Fill::NonZero,
+                    Affine::IDENTITY,
+                    WINDOW_TINT.multiply_alpha(opacity),
+                    None,
+                    &ring,
+                );
                 self.scene.stroke(
                     &Stroke::new(2.5 * s),
                     Affine::IDENTITY,
-                    WINDOW_RING,
+                    WINDOW_RING.multiply_alpha(opacity),
                     None,
                     &ring,
                 );

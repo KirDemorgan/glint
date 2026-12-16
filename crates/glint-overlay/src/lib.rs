@@ -1,8 +1,11 @@
 //! The full-screen capture overlay: one window per monitor showing the frozen desktop.
 
 mod input;
+mod motion;
 mod session;
 mod window;
+
+use std::time::Instant;
 
 use glint_capture::Frame;
 use glint_platform::{Monitor, Point, WindowId};
@@ -16,6 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use input::Input;
+use motion::{HighlightMotion, Shown};
 
 pub use session::{CLICK_SLOP, DragModifiers, Highlight, MIN_REGION, Outcome, SelectionSession};
 use window::OverlayWindow;
@@ -123,7 +127,7 @@ impl Overlay {
             .collect::<Result<Vec<_>>>()?;
         let overlay = Self { screens };
 
-        overlay.render(gpu, renderers, session)?;
+        overlay.render(gpu, renderers, &HighlightMotion::new(session.highlight()))?;
         // SAFETY: waits for DWM to compose the presented frames before revealing the windows.
         if let Err(error) = unsafe { DwmFlush() } {
             tracing::debug!(%error, "DwmFlush failed; revealing without waiting");
@@ -163,6 +167,8 @@ impl Overlay {
         session: &mut SelectionSession,
     ) -> Result<Outcome> {
         input::drain();
+        let mut motion = HighlightMotion::new(session.highlight());
+        let mut last_frame = Instant::now();
         loop {
             pump_messages();
             let mut changed = false;
@@ -172,8 +178,14 @@ impl Overlay {
                 }
                 changed = true;
             }
+            let now = Instant::now();
+            motion.advance(now - last_frame);
+            last_frame = now;
             if changed {
-                self.render(gpu, renderers, session)?;
+                motion.retarget(session.highlight());
+            }
+            if changed || motion.is_animating() {
+                self.render(gpu, renderers, &motion)?;
             } else {
                 // SAFETY: blocks this thread until a message arrives in its queue.
                 unsafe { WaitMessage() }.context("WaitMessage")?;
@@ -181,15 +193,10 @@ impl Overlay {
         }
     }
 
-    fn render(
-        &self,
-        gpu: &Gpu,
-        renderers: &mut Renderers,
-        session: &SelectionSession,
-    ) -> Result<()> {
-        let highlight = session.highlight();
+    fn render(&self, gpu: &Gpu, renderers: &mut Renderers, motion: &HighlightMotion) -> Result<()> {
+        let shown = motion.shown();
         for screen in &self.screens {
-            let chrome = chrome_for(&screen.monitor, highlight);
+            let chrome = chrome_for(&screen.monitor, shown);
             renderers.chrome.render(gpu, &screen.frozen, &chrome)?;
         }
 
@@ -250,22 +257,23 @@ fn pump_messages() {
 }
 
 /// What one monitor shows for the current highlight, in that monitor's own pixels.
-fn chrome_for(monitor: &Monitor, highlight: Highlight) -> Chrome {
-    let origin = monitor.bounds.origin();
-    let local = |rect: glint_platform::Rect| {
-        let rect = rect.relative_to(origin);
-        kurbo::Rect::new(
-            f64::from(rect.left),
-            f64::from(rect.top),
-            f64::from(rect.right),
-            f64::from(rect.bottom),
-        )
+fn chrome_for(monitor: &Monitor, shown: Shown) -> Chrome {
+    let (x, y) = (
+        f64::from(monitor.bounds.left),
+        f64::from(monitor.bounds.top),
+    );
+    let local = |[left, top, right, bottom]: [f64; 4]| {
+        kurbo::Rect::new(left - x, top - y, right - x, bottom - y)
     };
-    let highlight = match highlight {
-        Highlight::None => ChromeHighlight::None,
-        Highlight::Window(frame) => ChromeHighlight::Window(local(frame)),
-        Highlight::Region(region) => ChromeHighlight::Region {
-            rect: local(region),
+    let highlight = match shown {
+        Shown::None => ChromeHighlight::None,
+        Shown::Window { edges, opacity } => ChromeHighlight::Window {
+            frame: local(edges),
+            #[expect(clippy::cast_possible_truncation, reason = "opacity is within 0..=1")]
+            opacity: opacity as f32,
+        },
+        Shown::Region(region) => ChromeHighlight::Region {
+            rect: local([region.left, region.top, region.right, region.bottom].map(f64::from)),
             label: format!("{} × {}", region.width(), region.height()),
         },
     };
@@ -299,7 +307,7 @@ mod tests {
     #[test]
     fn chrome_is_expressed_in_the_monitor_own_pixels() {
         let left = monitor(Rect::new(-1920, 363, 0, 1443), 144);
-        let chrome = chrome_for(&left, Highlight::Region(Rect::new(-1000, 400, -600, 700)));
+        let chrome = chrome_for(&left, Shown::Region(Rect::new(-1000, 400, -600, 700)));
         assert_eq!((chrome.width, chrome.height), (1920, 1080));
         assert!((chrome.scale - 1.5).abs() < f64::EPSILON);
         assert_eq!(
@@ -314,13 +322,22 @@ mod tests {
     #[test]
     fn window_highlights_and_plain_dim_carry_over() {
         let primary = monitor(Rect::new(0, 0, 2560, 1440), 96);
-        let window = chrome_for(&primary, Highlight::Window(Rect::new(10, 20, 30, 40)));
-        assert_eq!(
-            window.highlight,
-            ChromeHighlight::Window(kurbo::Rect::new(10.0, 20.0, 30.0, 40.0))
+        let window = chrome_for(
+            &primary,
+            Shown::Window {
+                edges: [10.0, 20.0, 30.0, 40.0],
+                opacity: 0.5,
+            },
         );
         assert_eq!(
-            chrome_for(&primary, Highlight::None).highlight,
+            window.highlight,
+            ChromeHighlight::Window {
+                frame: kurbo::Rect::new(10.0, 20.0, 30.0, 40.0),
+                opacity: 0.5,
+            }
+        );
+        assert_eq!(
+            chrome_for(&primary, Shown::None).highlight,
             ChromeHighlight::None
         );
         assert!((window.dim - DIM).abs() < f32::EPSILON);

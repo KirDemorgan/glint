@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 glint-capture.workspace = true
+glint-motion.workspace = true
 glint-platform.workspace = true
 glint-render.workspace = true
 thiserror.workspace = true

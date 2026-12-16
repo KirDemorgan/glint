@@ -85,9 +85,10 @@ fn a_window_highlight_tints_the_window_and_leaves_the_rest_dimmed() {
     let image = composite(
         &gray(),
         0.0,
-        Some(&chrome(ChromeHighlight::Window(Rect::new(
-            50.0, 50.0, 350.0, 250.0,
-        )))),
+        Some(&chrome(ChromeHighlight::Window {
+            frame: Rect::new(50.0, 50.0, 350.0, 250.0),
+            opacity: 1.0,
+        })),
     );
     let [b, g, r, _] = pixel(&image, W, 200, 150);
     assert!(
@@ -103,5 +104,46 @@ fn a_window_highlight_tints_the_window_and_leaves_the_rest_dimmed() {
     assert!(
         corner[..3].iter().all(|&c| near(c, dimmed_gray())),
         "{corner:?}"
+    );
+}
+
+#[test]
+fn a_fading_window_highlight_is_dimmed_in_proportion() {
+    let frame = Rect::new(50.0, 50.0, 350.0, 250.0);
+    let hidden = composite(
+        &gray(),
+        0.0,
+        Some(&chrome(ChromeHighlight::Window {
+            frame,
+            opacity: 0.0,
+        })),
+    );
+    let inside = pixel(&hidden, W, 200, 150);
+    assert!(
+        inside[..3].iter().all(|&c| near(c, dimmed_gray())),
+        "a hidden highlight leaves the window dimmed, got {inside:?}"
+    );
+
+    let half = composite(
+        &gray(),
+        0.0,
+        Some(&chrome(ChromeHighlight::Window {
+            frame,
+            opacity: 0.5,
+        })),
+    );
+    let [b, _, r, _] = pixel(&half, W, 200, 150);
+    let full = composite(
+        &gray(),
+        0.0,
+        Some(&chrome(ChromeHighlight::Window {
+            frame,
+            opacity: 1.0,
+        })),
+    );
+    let [full_b, _, _, _] = pixel(&full, W, 200, 150);
+    assert!(
+        r < 128 && b > r && b < full_b,
+        "half-faded tint, got b {b} r {r}"
     );
 }
