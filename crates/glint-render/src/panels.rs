@@ -111,6 +111,8 @@ pub struct PanelText {
     pub hint: &'static str,
     /// Keys shown as chips after the hint.
     pub hint_keys: [&'static str; 2],
+    /// Shown under the loupe once its colour is copied.
+    pub copied: &'static str,
 }
 
 impl PanelText {
@@ -125,6 +127,7 @@ impl PanelText {
         full_screen: "Full screen",
         hint: "Drag to select an area · Click a window to capture it",
         hint_keys: ["Enter", "esc"],
+        copied: "Copied",
     };
 
     pub const RUSSIAN: Self = Self {
@@ -133,6 +136,7 @@ impl PanelText {
         full_screen: "Весь экран",
         hint: "Протяните, чтобы выделить область · Кликните по окну, чтобы снять его",
         hint_keys: ["Enter", "esc"],
+        copied: "Скопировано",
     };
 }
 

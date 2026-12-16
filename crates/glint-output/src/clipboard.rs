@@ -35,6 +35,20 @@ pub fn copy_image(image: &Frame) -> Result<()> {
     Ok(())
 }
 
+/// Puts plain text on the clipboard.
+pub fn copy_text(text: &str) -> Result<()> {
+    const CF_UNICODETEXT: u32 = 13;
+    let bytes: Vec<u8> = text
+        .encode_utf16()
+        .chain(Some(0))
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let _clipboard = OpenedClipboard::open()?;
+    // SAFETY: this thread holds the clipboard open.
+    unsafe { EmptyClipboard() }.context("EmptyClipboard")?;
+    set_data(CF_UNICODETEXT, &bytes)
+}
+
 struct OpenedClipboard;
 
 impl OpenedClipboard {

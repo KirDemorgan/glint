@@ -42,11 +42,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         width: frame.width,
         height: frame.height,
         scale,
-        dim: 0.22,
+        dim: 0.26,
         highlight: ChromeHighlight::Region {
             rect,
             label: format!("{} × {}", rect.width(), rect.height()),
         },
+        loupe: None,
         panels: Some(PanelsView {
             layout,
             selected: CaptureMode::Screenshot,

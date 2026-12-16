@@ -33,6 +33,8 @@ pub struct Chrome {
     pub highlight: ChromeHighlight,
     /// Mode bar, hints and the full-screen button, when this monitor shows them.
     pub panels: Option<PanelsView>,
+    /// The magnified pixels under the pointer, on the monitor that has it.
+    pub loupe: Option<crate::Loupe>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -142,6 +144,9 @@ impl ChromeRenderer {
         }
         if let Some(view) = &chrome.panels {
             panels::draw(&mut self.scene, &mut self.text, view, s);
+        }
+        if let Some(loupe) = &chrome.loupe {
+            loupe.draw(&mut self.scene, &mut self.text, bounds, s);
         }
     }
 

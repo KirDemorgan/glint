@@ -11,8 +11,8 @@ use std::time::Instant;
 use glint_capture::Frame;
 use glint_platform::{Monitor, Point, WindowId};
 use glint_render::{
-    Chrome, ChromeHighlight, ChromeRenderer, FrozenFrame, FrozenFrameRenderer, Gpu, PanelText,
-    PanelsView,
+    Chrome, ChromeHighlight, ChromeRenderer, FrozenFrame, FrozenFrameRenderer, Gpu, Loupe,
+    PanelText, PanelsView,
 };
 use vello::kurbo;
 use windows::Win32::Graphics::Dwm::DwmFlush;
@@ -101,12 +101,19 @@ impl Renderers {
 
 /// The overlay across every monitor. Dropping it closes all its windows.
 #[derive(Debug)]
-pub struct Overlay {
+pub struct Overlay<'a> {
     screens: Vec<Screen>,
     panels: PanelState,
+    /// The frozen captures, `frames[i]` for `screens[i]`, which the loupe magnifies.
+    frames: &'a [Frame],
+    /// When the loupe's colour was last copied.
+    copied: Option<Instant>,
 }
 
-impl Overlay {
+/// How long the loupe says its colour was copied.
+const COPIED_TIME: std::time::Duration = std::time::Duration::from_millis(1200);
+
+impl<'a> Overlay<'a> {
     /// Opens the overlay and reveals it once the first frame, already showing `session`, is on
     /// screen.
     ///
@@ -115,7 +122,7 @@ impl Overlay {
         gpu: &Gpu,
         renderers: &mut Renderers,
         monitors: &[Monitor],
-        frames: &[Frame],
+        frames: &'a [Frame],
         session: &SelectionSession,
     ) -> Result<Self> {
         if monitors.len() != frames.len() {
@@ -162,10 +169,12 @@ impl Overlay {
         let overlay = Self {
             screens,
             panels: PanelState::new(layouts, session.pointer()),
+            frames,
+            copied: None,
         };
 
         let motion = HighlightMotion::new(visible_highlight(session, &overlay.panels));
-        overlay.render(gpu, renderers, &motion)?;
+        overlay.render(gpu, renderers, &motion, session)?;
         // SAFETY: waits for DWM to compose the presented frames before revealing the windows.
         if let Err(error) = unsafe { DwmFlush() } {
             tracing::debug!(%error, "DwmFlush failed; revealing without waiting");
@@ -211,9 +220,15 @@ impl Overlay {
             pump_messages();
             let mut changed = false;
             for event in input::drain() {
-                if let Some(outcome) = apply(session, &mut self.panels, event) {
+                if event == Input::CopyColor {
+                    self.copy_color(session);
+                } else if let Some(outcome) = apply(session, &mut self.panels, event) {
                     return Ok(outcome);
                 }
+                changed = true;
+            }
+            if self.copied.is_some_and(|at| at.elapsed() > COPIED_TIME) {
+                self.copied = None;
                 changed = true;
             }
             let now = Instant::now();
@@ -223,8 +238,9 @@ impl Overlay {
             if changed {
                 motion.retarget(visible_highlight(session, &self.panels));
             }
-            if changed || motion.is_animating() || self.panels.is_animating() {
-                self.render(gpu, renderers, &motion)?;
+            let feedback = self.copied.is_some();
+            if changed || feedback || motion.is_animating() || self.panels.is_animating() {
+                self.render(gpu, renderers, &motion, session)?;
             } else {
                 // SAFETY: blocks this thread until a message arrives in its queue.
                 unsafe { WaitMessage() }.context("WaitMessage")?;
@@ -232,10 +248,47 @@ impl Overlay {
         }
     }
 
-    fn render(&self, gpu: &Gpu, renderers: &mut Renderers, motion: &HighlightMotion) -> Result<()> {
+    /// The loupe for the monitor at `index`, when it is wanted and the pointer is there.
+    fn loupe(&self, session: &SelectionSession, index: usize) -> Option<Loupe> {
+        let pointer = session.pointer()?;
+        let wanted =
+            session.is_dragging() || (input::control_down() && !self.panels.covers(pointer));
+        let bounds = self.screens.get(index)?.monitor.bounds;
+        if !wanted || !bounds.contains(pointer) {
+            return None;
+        }
+        let mut loupe = Loupe::sample(
+            self.frames.get(index)?,
+            (pointer.x - bounds.left, pointer.y - bounds.top),
+        );
+        if self.copied.is_some() {
+            panel_text().copied.clone_into(&mut loupe.caption);
+        }
+        Some(loupe)
+    }
+
+    fn copy_color(&mut self, session: &SelectionSession) {
+        let Some(loupe) = (0..self.screens.len()).find_map(|index| self.loupe(session, index))
+        else {
+            return;
+        };
+        match glint_output::copy_text(&loupe.center_hex()) {
+            Ok(()) => self.copied = Some(Instant::now()),
+            Err(error) => tracing::warn!(%error, "could not copy the colour"),
+        }
+    }
+
+    fn render(
+        &self,
+        gpu: &Gpu,
+        renderers: &mut Renderers,
+        motion: &HighlightMotion,
+        session: &SelectionSession,
+    ) -> Result<()> {
         let shown = motion.shown();
         for (index, screen) in self.screens.iter().enumerate() {
-            let chrome = chrome_for(&screen.monitor, shown, self.panels.view(index));
+            let mut chrome = chrome_for(&screen.monitor, shown, self.panels.view(index));
+            chrome.loupe = self.loupe(session, index);
             renderers.chrome.render(gpu, &screen.frozen, &chrome)?;
         }
 
@@ -317,6 +370,7 @@ fn apply(session: &mut SelectionSession, panels: &mut PanelState, event: Input) 
             }
         }
         Input::Cancel => Some(Outcome::Cancelled),
+        Input::CopyColor => None,
     };
     panels.set_dragging(session.is_dragging());
     outcome
@@ -361,6 +415,7 @@ fn chrome_for(monitor: &Monitor, shown: Shown, panels: Option<PanelsView>) -> Ch
         dim: DIM,
         highlight,
         panels,
+        loupe: None,
     }
 }
 

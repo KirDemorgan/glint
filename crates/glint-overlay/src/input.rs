@@ -4,8 +4,8 @@ use glint_platform::Point;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_ESCAPE, VK_MENU, VK_RETURN, VK_SHIFT,
-    VK_SPACE,
+    GetKeyState, ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_C, VK_CONTROL, VK_ESCAPE, VK_MENU,
+    VK_RETURN, VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SYSKEYDOWN,
@@ -24,6 +24,8 @@ pub(crate) enum Input {
     ModifiersChanged,
     Confirm,
     Cancel,
+    /// Copy the colour under the loupe.
+    CopyColor,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +36,7 @@ enum Kind {
     ModifiersChanged,
     Confirm,
     Cancel,
+    CopyColor,
 }
 
 thread_local! {
@@ -65,6 +68,7 @@ pub(crate) fn handle_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: L
         Kind::ModifiersChanged => Input::ModifiersChanged,
         Kind::Confirm => Input::Confirm,
         Kind::Cancel => Input::Cancel,
+        Kind::CopyColor => Input::CopyColor,
     };
     QUEUE.with_borrow_mut(|queue| queue.push(input));
     true
@@ -88,6 +92,7 @@ fn classify(message: u32, wparam: WPARAM) -> Option<Kind> {
         WM_RBUTTONUP => Some(Kind::Cancel),
         WM_KEYDOWN | WM_SYSKEYDOWN if key == VK_ESCAPE => Some(Kind::Cancel),
         WM_KEYDOWN if key == VK_RETURN => Some(Kind::Confirm),
+        WM_KEYDOWN if key == VK_C => Some(Kind::CopyColor),
         // Alt arrives as a system key; consuming it also keeps the system menu from activating.
         WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP if is_modifier(key) => {
             Some(Kind::ModifiersChanged)
@@ -108,7 +113,12 @@ fn screen_point(hwnd: HWND, lparam: LPARAM) -> Point {
 }
 
 fn is_modifier(key: VIRTUAL_KEY) -> bool {
-    [VK_SHIFT, VK_MENU, VK_SPACE].contains(&key)
+    [VK_SHIFT, VK_MENU, VK_SPACE, VK_CONTROL].contains(&key)
+}
+
+/// Whether Ctrl is held, which brings up the loupe.
+pub(crate) fn control_down() -> bool {
+    key_down(VK_CONTROL)
 }
 
 fn key_down(key: VIRTUAL_KEY) -> bool {
@@ -132,6 +142,19 @@ mod tests {
         assert_eq!(classify(WM_MOUSEMOVE, WPARAM(0)), Some(Kind::Moved));
         assert_eq!(classify(WM_LBUTTONDOWN, WPARAM(0)), Some(Kind::Pressed));
         assert_eq!(classify(WM_LBUTTONUP, WPARAM(0)), Some(Kind::Released));
+    }
+
+    #[test]
+    fn c_copies_the_loupe_colour_and_ctrl_redraws() {
+        assert_eq!(classify(WM_KEYDOWN, key(VK_C)), Some(Kind::CopyColor));
+        assert_eq!(
+            classify(WM_KEYDOWN, key(VK_CONTROL)),
+            Some(Kind::ModifiersChanged)
+        );
+        assert_eq!(
+            classify(WM_KEYUP, key(VK_CONTROL)),
+            Some(Kind::ModifiersChanged)
+        );
     }
 
     #[test]
