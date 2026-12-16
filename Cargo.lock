@@ -292,10 +292,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "glint-motion"
+version = "0.1.0"
+
+[[package]]
 name = "glint-overlay"
 version = "0.1.0"
 dependencies = [
  "glint-capture",
+ "glint-motion",
  "glint-platform",
  "glint-render",
  "thiserror",
