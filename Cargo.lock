@@ -300,6 +300,7 @@ name = "glint-editor"
 version = "0.1.0"
 dependencies = [
  "glint-capture",
+ "glint-motion",
  "glint-output",
  "glint-platform",
  "glint-render",
