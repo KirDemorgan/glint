@@ -6,9 +6,11 @@
 mod display_config;
 mod geometry;
 mod monitor;
+mod window;
 
 pub use geometry::{Point, Rect, Size};
 pub use monitor::{Monitor, MonitorId, enumerate_monitors};
+pub use window::{WindowId, WindowInfo, WindowList, snapshot_windows};
 
 /// Errors returned by platform queries.
 #[derive(Debug, thiserror::Error)]
