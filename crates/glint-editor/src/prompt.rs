@@ -5,13 +5,13 @@ use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect, RoundedRect, Stroke};
 use vello::peniko::{Color, Fill};
 
-const WIDTH: f64 = 400.0;
+const WIDTH: f64 = 380.0;
 const PADDING: f64 = 22.0;
 const RADIUS: f64 = 14.0;
-const BUTTON_HEIGHT: f64 = 32.0;
+const BUTTON_HEIGHT: f64 = 34.0;
 const BUTTON_GAP: f64 = 8.0;
 const BUTTON_PADDING: f64 = 16.0;
-const BUTTON_MIN: f64 = 92.0;
+const BUTTON_MIN: f64 = 96.0;
 const APPEAR: Duration = Duration::from_millis(170);
 
 const BACKDROP: Color = Color::from_rgba8(0, 0, 0, 120);
@@ -119,7 +119,7 @@ impl Prompt {
             weight,
             tabular: false,
         };
-        let title = text.line(self.text.title, style(15.0, FontWeight::SEMI_BOLD), s);
+        let title = text.line(self.text.title, style(16.0, FontWeight::SEMI_BOLD), s);
         let body = text.line(self.text.body, style(13.0, FontWeight::NORMAL), s);
         let labels = [
             (Choice::Discard, self.text.discard),
@@ -128,15 +128,31 @@ impl Prompt {
         ]
         .map(|(choice, label)| (choice, text.line(label, style(13.0, FontWeight::MEDIUM), s)));
 
-        let width = (WIDTH * s).max(body.size().width + PADDING * 2.0 * s);
-        let height = PADDING * s * 2.0
+        let widest = labels
+            .iter()
+            .map(|(_, label)| label.size().width)
+            .fold(0.0, f64::max);
+        let button_width = (widest + BUTTON_PADDING * 2.0 * s).max(BUTTON_MIN * s);
+        let row = button_width * 3.0 + BUTTON_GAP * 2.0 * s;
+        let width = (WIDTH * s)
+            .max(row + PADDING * 2.0 * s)
+            .max(body.size().width + PADDING * 2.0 * s)
+            .round();
+        let height = (PADDING * s * 2.0
             + title.size().height
             + 6.0 * s
             + body.size().height
-            + 20.0 * s
-            + BUTTON_HEIGHT * s;
-        let rise = f64::from(1.0 - shown) * 10.0 * s;
-        let card = Rect::from_center_size((size.0 / 2.0, size.1 / 2.0 + rise), (width, height));
+            + 22.0 * s
+            + BUTTON_HEIGHT * s)
+            .round();
+        let rise = (f64::from(1.0 - shown) * 10.0 * s).round();
+        let card = Rect::from_origin_size(
+            (
+                ((size.0 - width) / 2.0).round(),
+                ((size.1 - height) / 2.0).round() + rise,
+            ),
+            (width, height),
+        );
         let shape = RoundedRect::from_rect(card, RADIUS * s);
         scene.draw_blurred_rounded_rect(
             Affine::translate((0.0, 10.0 * s)),
@@ -160,27 +176,28 @@ impl Prompt {
             &shape,
         );
 
-        let left = card.x0 + PADDING * s;
+        let middle = card.center().x;
         let mut y = card.y0 + PADDING * s;
+        let centred = |line_width: f64| (middle - line_width / 2.0).round();
         title.draw(
             scene,
-            Point::new(left, y),
+            Point::new(centred(title.size().width), y),
             Color::WHITE.multiply_alpha(shown),
         );
         y += title.size().height + 6.0 * s;
-        body.draw(scene, Point::new(left, y), BODY.multiply_alpha(shown));
+        body.draw(
+            scene,
+            Point::new(centred(body.size().width), y),
+            BODY.multiply_alpha(shown),
+        );
 
         self.buttons.clear();
-        let bottom = card.y1 - PADDING * s;
-        let mut right = card.x1 - PADDING * s;
-        for (choice, label) in labels.iter().rev() {
-            let button_width = (label.size().width + BUTTON_PADDING * 2.0 * s).max(BUTTON_MIN * s);
-            let rect = Rect::new(
-                right - button_width,
-                bottom - BUTTON_HEIGHT * s,
-                right,
-                bottom,
-            );
+        let inner = width - PADDING * 2.0 * s;
+        let equal = ((inner - BUTTON_GAP * 2.0 * s) / 3.0).floor();
+        let top = (card.y1 - PADDING * s - BUTTON_HEIGHT * s).round();
+        let mut left = card.x0 + PADDING * s;
+        for (choice, label) in &labels {
+            let rect = Rect::new(left, top, left + equal, top + (BUTTON_HEIGHT * s).round());
             let hovered = self.hovered == Some(*choice);
             let fill = match (choice, hovered) {
                 (Choice::Save, false) => ACCENT,
@@ -196,9 +213,14 @@ impl Prompt {
                 None,
                 &pill,
             );
-            label.draw_centered(scene, rect.center(), Color::WHITE.multiply_alpha(shown));
+            let extent = label.size();
+            let origin = Point::new(
+                (rect.center().x - extent.width / 2.0).round(),
+                (rect.center().y - extent.height / 2.0).round(),
+            );
+            label.draw(scene, origin, Color::WHITE.multiply_alpha(shown));
             self.buttons.push((*choice, rect));
-            right = rect.x0 - BUTTON_GAP * s;
+            left = rect.x1 + BUTTON_GAP * s;
         }
     }
 }
@@ -242,6 +264,27 @@ mod tests {
         assert_eq!(save.y, cancel.y);
         assert!((save.x - 600.0).abs() < 200.0 && (save.y - 400.0).abs() < 100.0);
         assert!(!prompt.is_animating());
+    }
+
+    #[test]
+    fn buttons_share_the_width_evenly_and_the_row_is_centred() {
+        let prompt = drawn();
+        let widths: Vec<f64> = prompt
+            .buttons
+            .iter()
+            .map(|(_, rect)| rect.width())
+            .collect();
+        assert!(
+            widths.windows(2).all(|pair| pair[0] == pair[1]),
+            "{widths:?}"
+        );
+        let row_left = prompt.buttons[0].1.x0;
+        let row_right = prompt.buttons[2].1.x1;
+        assert!((f64::midpoint(row_left, row_right) - 600.0).abs() <= 1.0);
+        for (_, rect) in &prompt.buttons {
+            assert_eq!(rect.x0, rect.x0.round());
+            assert_eq!(rect.y0, rect.y0.round());
+        }
     }
 
     #[test]
