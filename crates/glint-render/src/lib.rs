@@ -7,10 +7,13 @@
 mod chrome;
 mod frozen;
 mod gpu;
+mod panels;
+mod text;
 
 pub use chrome::{Chrome, ChromeHighlight, ChromeRenderer, badge_frame};
-pub use frozen::{FrozenFrame, FrozenFrameRenderer};
+pub use frozen::{FrozenFrame, FrozenFrameRenderer, GlassPane, MAX_GLASS_PANES};
 pub use gpu::Gpu;
+pub use panels::{CaptureMode, PanelControl, PanelLayout, PanelText, PanelsView};
 
 /// Pixel format of overlay render targets and captured frames on the GPU.
 pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;

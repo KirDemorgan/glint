@@ -3,7 +3,9 @@
 #[path = "../tests/common/mod.rs"]
 mod common;
 
-use glint_render::{Chrome, ChromeHighlight};
+use glint_render::{
+    CaptureMode, Chrome, ChromeHighlight, ChromeRenderer, Gpu, PanelControl, PanelText, PanelsView,
+};
 use vello::kurbo::Rect;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
@@ -23,18 +25,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let frame = glint_capture::freeze_monitors(std::slice::from_ref(&monitor))?.remove(0);
     let (w, h) = (f64::from(frame.width), f64::from(frame.height));
     let rect = Rect::new(w * 0.3, h * 0.3, w * 0.62, h * 0.66).round();
+    let scale = f64::from(monitor.scale());
+    let area = monitor.work_area.relative_to(monitor.bounds.origin());
+    let layout = ChromeRenderer::new(&Gpu::new()?)?.panel_layout(
+        Rect::new(
+            f64::from(area.left),
+            f64::from(area.top),
+            f64::from(area.right),
+            f64::from(area.bottom),
+        ),
+        scale,
+        &PanelText::RUSSIAN,
+    );
+    let glass = layout.glass(1.0);
     let chrome = Chrome {
         width: frame.width,
         height: frame.height,
-        scale: f64::from(monitor.scale()),
+        scale,
         dim: 0.22,
         highlight: ChromeHighlight::Region {
             rect,
             label: format!("{} × {}", rect.width(), rect.height()),
         },
+        panels: Some(PanelsView {
+            layout,
+            selected: CaptureMode::Screenshot,
+            hovered: Some(PanelControl::FullScreen),
+            opacity: 1.0,
+        }),
     };
 
-    let bgra = common::composite(&frame, 0.0, Some(&chrome));
+    let bgra = common::composite_with_glass(&frame, 0.0, Some(&chrome), &glass);
     let rgba: Vec<u8> = bgra
         .as_chunks::<4>()
         .0

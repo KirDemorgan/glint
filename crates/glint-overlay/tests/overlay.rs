@@ -40,7 +40,7 @@ fn overlay_covers_every_monitor_and_turns_input_into_outcomes() {
         Err(OverlayError::FrameCountMismatch { .. })
     ));
 
-    let overlay = Overlay::open(&gpu, &mut renderers, &monitors, &frames, &session).unwrap();
+    let mut overlay = Overlay::open(&gpu, &mut renderers, &monitors, &frames, &session).unwrap();
     let ids = overlay.window_ids();
     overlay.focus_at(Point::new(i32::MIN, i32::MIN));
 

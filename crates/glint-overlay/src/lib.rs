@@ -2,6 +2,7 @@
 
 mod input;
 mod motion;
+mod panels;
 mod session;
 mod window;
 
@@ -10,9 +11,11 @@ use std::time::Instant;
 use glint_capture::Frame;
 use glint_platform::{Monitor, Point, WindowId};
 use glint_render::{
-    Chrome, ChromeHighlight, ChromeRenderer, FrozenFrame, FrozenFrameRenderer, Gpu,
+    Chrome, ChromeHighlight, ChromeRenderer, FrozenFrame, FrozenFrameRenderer, Gpu, PanelText,
+    PanelsView,
 };
 use vello::kurbo;
+use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WaitMessage,
@@ -20,12 +23,28 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use input::Input;
 use motion::{HighlightMotion, Shown};
+use panels::{PanelAction, PanelState};
 
 pub use session::{CLICK_SLOP, DragModifiers, Highlight, MIN_REGION, Outcome, SelectionSession};
 use window::OverlayWindow;
 
 /// Opacity of the black layer over the frozen desktop.
 pub const DIM: f32 = 0.22;
+
+/// Blur radius of the frosted panel material, in logical points.
+const PANEL_BLUR: f32 = 30.0;
+
+/// The panel strings in the user's Windows display language.
+fn panel_text() -> &'static PanelText {
+    const LANG_RUSSIAN: u16 = 0x19;
+    // SAFETY: reads a per-user setting; no arguments.
+    let language = unsafe { GetUserDefaultUILanguage() };
+    if language & 0x3ff == LANG_RUSSIAN {
+        &PanelText::RUSSIAN
+    } else {
+        &PanelText::ENGLISH
+    }
+}
 
 /// Errors returned while opening the overlay.
 #[derive(Debug, thiserror::Error)]
@@ -89,6 +108,7 @@ impl Renderers {
 #[derive(Debug)]
 pub struct Overlay {
     screens: Vec<Screen>,
+    panels: PanelState,
 }
 
 impl Overlay {
@@ -119,15 +139,38 @@ impl Overlay {
                 let surface = unsafe { gpu.create_window_surface(window.handle(), width, height) }?;
                 Ok(Screen {
                     surface,
-                    frozen: renderers.frozen.upload(gpu, frame),
+                    frozen: renderers
+                        .frozen
+                        .upload(gpu, frame, PANEL_BLUR * monitor.scale()),
                     monitor: monitor.clone(),
                     window,
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let overlay = Self { screens };
+        let text = panel_text();
+        let layouts = monitors
+            .iter()
+            .map(|monitor| {
+                let area = monitor.work_area.relative_to(monitor.bounds.origin());
+                let area = kurbo::Rect::new(
+                    f64::from(area.left),
+                    f64::from(area.top),
+                    f64::from(area.right),
+                    f64::from(area.bottom),
+                );
+                let layout = renderers
+                    .chrome
+                    .panel_layout(area, f64::from(monitor.scale()), text);
+                (monitor.bounds, layout)
+            })
+            .collect();
+        let overlay = Self {
+            screens,
+            panels: PanelState::new(layouts, session.pointer()),
+        };
 
-        overlay.render(gpu, renderers, &HighlightMotion::new(session.highlight()))?;
+        let motion = HighlightMotion::new(visible_highlight(session, &overlay.panels));
+        overlay.render(gpu, renderers, &motion)?;
         // SAFETY: waits for DWM to compose the presented frames before revealing the windows.
         if let Err(error) = unsafe { DwmFlush() } {
             tracing::debug!(%error, "DwmFlush failed; revealing without waiting");
@@ -161,30 +204,31 @@ impl Overlay {
 
     /// Runs the interaction until the user picks a window or a region, or cancels.
     pub fn run(
-        &self,
+        &mut self,
         gpu: &Gpu,
         renderers: &mut Renderers,
         session: &mut SelectionSession,
     ) -> Result<Outcome> {
         input::drain();
-        let mut motion = HighlightMotion::new(session.highlight());
+        let mut motion = HighlightMotion::new(visible_highlight(session, &self.panels));
         let mut last_frame = Instant::now();
         loop {
             pump_messages();
             let mut changed = false;
             for event in input::drain() {
-                if let Some(outcome) = apply(session, event) {
+                if let Some(outcome) = apply(session, &mut self.panels, event) {
                     return Ok(outcome);
                 }
                 changed = true;
             }
             let now = Instant::now();
             motion.advance(now - last_frame);
+            self.panels.advance(now - last_frame);
             last_frame = now;
             if changed {
-                motion.retarget(session.highlight());
+                motion.retarget(visible_highlight(session, &self.panels));
             }
-            if changed || motion.is_animating() {
+            if changed || motion.is_animating() || self.panels.is_animating() {
                 self.render(gpu, renderers, &motion)?;
             } else {
                 // SAFETY: blocks this thread until a message arrives in its queue.
@@ -195,8 +239,8 @@ impl Overlay {
 
     fn render(&self, gpu: &Gpu, renderers: &mut Renderers, motion: &HighlightMotion) -> Result<()> {
         let shown = motion.shown();
-        for screen in &self.screens {
-            let chrome = chrome_for(&screen.monitor, shown);
+        for (index, screen) in self.screens.iter().enumerate() {
+            let chrome = chrome_for(&screen.monitor, shown, self.panels.view(index));
             renderers.chrome.render(gpu, &screen.frozen, &chrome)?;
         }
 
@@ -206,7 +250,7 @@ impl Overlay {
                 label: Some("overlay"),
             });
         let mut outputs = Vec::with_capacity(self.screens.len());
-        for screen in &self.screens {
+        for (index, screen) in self.screens.iter().enumerate() {
             let (wgpu::CurrentSurfaceTexture::Success(output)
             | wgpu::CurrentSurfaceTexture::Suboptimal(output)) =
                 screen.surface.get_current_texture()
@@ -216,9 +260,14 @@ impl Overlay {
             let view = output
                 .texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
-            renderers
-                .frozen
-                .draw(gpu, &mut encoder, &view, &screen.frozen, 0.0);
+            renderers.frozen.draw(
+                gpu,
+                &mut encoder,
+                &view,
+                &screen.frozen,
+                0.0,
+                &self.panels.glass(index),
+            );
             outputs.push(output);
         }
         gpu.queue.submit([encoder.finish()]);
@@ -229,20 +278,53 @@ impl Overlay {
     }
 }
 
-fn apply(session: &mut SelectionSession, event: Input) -> Option<Outcome> {
-    match event {
-        Input::Moved(point) => session.pointer_moved(point, input::modifiers()),
-        Input::Pressed(point) => session.pointer_pressed(point),
-        Input::Released(point) => return session.pointer_released(point, input::modifiers()),
+/// The session's highlight, except that a window hidden behind the panels is not offered.
+fn visible_highlight(session: &SelectionSession, panels: &PanelState) -> Highlight {
+    let behind_panels = session.pointer().is_some_and(|point| panels.covers(point));
+    if behind_panels && !session.is_dragging() {
+        Highlight::None
+    } else {
+        session.highlight()
+    }
+}
+
+fn apply(session: &mut SelectionSession, panels: &mut PanelState, event: Input) -> Option<Outcome> {
+    let outcome = match event {
+        Input::Moved(point) => {
+            panels.pointer_moved(point);
+            session.pointer_moved(point, input::modifiers());
+            None
+        }
+        Input::Pressed(point) => {
+            if session.is_dragging() || !panels.press(point) {
+                session.pointer_pressed(point);
+            }
+            None
+        }
+        Input::Released(point) if panels.is_holding() => {
+            panels.release(point).map(|action| match action {
+                PanelAction::Cancel => Outcome::Cancelled,
+                PanelAction::FullScreen(bounds) => Outcome::Region(bounds),
+            })
+        }
+        Input::Released(point) => session.pointer_released(point, input::modifiers()),
         Input::ModifiersChanged => {
             if let Some(point) = session.pointer() {
                 session.pointer_moved(point, input::modifiers());
             }
+            None
         }
-        Input::Confirm => return session.confirm(),
-        Input::Cancel => return Some(Outcome::Cancelled),
-    }
-    None
+        Input::Confirm => {
+            let full_screen = Outcome::Region(panels.active_bounds());
+            match visible_highlight(session, panels) {
+                Highlight::None => Some(full_screen),
+                _ => session.confirm().or(Some(full_screen)),
+            }
+        }
+        Input::Cancel => Some(Outcome::Cancelled),
+    };
+    panels.set_dragging(session.is_dragging());
+    outcome
 }
 
 fn pump_messages() {
@@ -257,7 +339,7 @@ fn pump_messages() {
 }
 
 /// What one monitor shows for the current highlight, in that monitor's own pixels.
-fn chrome_for(monitor: &Monitor, shown: Shown) -> Chrome {
+fn chrome_for(monitor: &Monitor, shown: Shown, panels: Option<PanelsView>) -> Chrome {
     let (x, y) = (
         f64::from(monitor.bounds.left),
         f64::from(monitor.bounds.top),
@@ -283,6 +365,7 @@ fn chrome_for(monitor: &Monitor, shown: Shown) -> Chrome {
         scale: f64::from(monitor.scale()),
         dim: DIM,
         highlight,
+        panels,
     }
 }
 
@@ -307,7 +390,7 @@ mod tests {
     #[test]
     fn chrome_is_expressed_in_the_monitor_own_pixels() {
         let left = monitor(Rect::new(-1920, 363, 0, 1443), 144);
-        let chrome = chrome_for(&left, Shown::Region(Rect::new(-1000, 400, -600, 700)));
+        let chrome = chrome_for(&left, Shown::Region(Rect::new(-1000, 400, -600, 700)), None);
         assert_eq!((chrome.width, chrome.height), (1920, 1080));
         assert!((chrome.scale - 1.5).abs() < f64::EPSILON);
         assert_eq!(
@@ -328,6 +411,7 @@ mod tests {
                 edges: [10.0, 20.0, 30.0, 40.0],
                 opacity: 0.5,
             },
+            None,
         );
         assert_eq!(
             window.highlight,
@@ -337,40 +421,141 @@ mod tests {
             }
         );
         assert_eq!(
-            chrome_for(&primary, Shown::None).highlight,
+            chrome_for(&primary, Shown::None, None).highlight,
             ChromeHighlight::None
         );
         assert!((window.dim - DIM).abs() < f32::EPSILON);
     }
 
-    #[test]
-    fn inputs_drive_the_session_to_an_outcome() {
+    fn session() -> SelectionSession {
         let windows = WindowList::new(vec![WindowInfo {
             id: WindowId(7),
             title: String::new(),
             class_name: String::new(),
             process_id: 1,
-            frame: Rect::new(0, 0, 100, 100),
+            frame: Rect::new(0, 0, 1000, 1080),
         }]);
-        let mut session = SelectionSession::new(windows, vec![Rect::new(0, 0, 1920, 1080)]);
+        SelectionSession::new(windows, vec![SCREEN])
+    }
 
-        assert_eq!(apply(&mut session, Input::Moved(Point::new(50, 50))), None);
-        assert_eq!(apply(&mut session, Input::ModifiersChanged), None);
+    const SCREEN: Rect = Rect::new(0, 0, 1920, 1080);
+
+    fn panels() -> PanelState {
+        let button = |x: f64| kurbo::Rect::new(x, 1000.0, x + 100.0, 1040.0);
+        let layout = glint_render::PanelLayout {
+            scale: 1.0,
+            text: &PanelText::ENGLISH,
+            bar: kurbo::Rect::new(100.0, 996.0, 520.0, 1044.0),
+            modes: [button(104.0), button(206.0), button(308.0), button(410.0)],
+            escape: kurbo::Rect::new(530.0, 996.0, 578.0, 1044.0),
+            hint: kurbo::Rect::new(100.0, 1050.0, 578.0, 1070.0),
+            hint_chips: [kurbo::Rect::ZERO; 2],
+            full_screen: kurbo::Rect::new(250.0, 16.0, 400.0, 48.0),
+        };
+        PanelState::new(vec![(SCREEN, layout)], None)
+    }
+
+    #[test]
+    fn inputs_drive_the_session_to_an_outcome() {
+        let (mut session, mut panels) = (session(), panels());
+        let mut apply = |event| apply(&mut session, &mut panels, event);
+
+        assert_eq!(apply(Input::Moved(Point::new(50, 50))), None);
+        assert_eq!(apply(Input::ModifiersChanged), None);
         assert_eq!(
-            apply(&mut session, Input::Confirm),
+            apply(Input::Confirm),
             Some(Outcome::Window {
                 id: WindowId(7),
-                frame: Rect::new(0, 0, 100, 100)
+                frame: Rect::new(0, 0, 1000, 1080)
             })
         );
+        assert_eq!(apply(Input::Pressed(Point::new(1200, 200))), None);
+        assert_eq!(apply(Input::Moved(Point::new(1250, 230))), None);
         assert_eq!(
-            apply(&mut session, Input::Pressed(Point::new(200, 200))),
+            apply(Input::Released(Point::new(1300, 260))),
+            Some(Outcome::Region(Rect::new(1200, 200, 1300, 260)))
+        );
+        assert_eq!(apply(Input::Cancel), Some(Outcome::Cancelled));
+    }
+
+    #[test]
+    fn panels_hide_the_window_behind_them_and_answer_clicks() {
+        let (mut session, mut panels) = (session(), panels());
+        apply(
+            &mut session,
+            &mut panels,
+            Input::Moved(Point::new(550, 1020)),
+        );
+        assert_eq!(visible_highlight(&session, &panels), Highlight::None);
+        assert_eq!(
+            apply(&mut session, &mut panels, Input::Confirm),
+            Some(Outcome::Region(SCREEN)),
+            "Enter with nothing highlighted captures the monitor"
+        );
+
+        assert_eq!(
+            apply(
+                &mut session,
+                &mut panels,
+                Input::Pressed(Point::new(550, 1020))
+            ),
             None
         );
-        assert_eq!(
-            apply(&mut session, Input::Released(Point::new(300, 260))),
-            Some(Outcome::Region(Rect::new(200, 200, 300, 260)))
+        assert!(
+            !session.is_dragging(),
+            "a click on the panels is not a drag"
         );
-        assert_eq!(apply(&mut session, Input::Cancel), Some(Outcome::Cancelled));
+        assert_eq!(
+            apply(
+                &mut session,
+                &mut panels,
+                Input::Released(Point::new(550, 1020))
+            ),
+            Some(Outcome::Cancelled)
+        );
+
+        apply(&mut session, &mut panels, Input::Moved(Point::new(300, 30)));
+        apply(
+            &mut session,
+            &mut panels,
+            Input::Pressed(Point::new(300, 30)),
+        );
+        assert_eq!(
+            apply(
+                &mut session,
+                &mut panels,
+                Input::Released(Point::new(300, 30))
+            ),
+            Some(Outcome::Region(SCREEN))
+        );
+    }
+
+    #[test]
+    fn dragging_through_the_panels_keeps_selecting() {
+        let (mut session, mut panels) = (session(), panels());
+        apply(
+            &mut session,
+            &mut panels,
+            Input::Pressed(Point::new(700, 700)),
+        );
+        apply(
+            &mut session,
+            &mut panels,
+            Input::Moved(Point::new(560, 1020)),
+        );
+        assert!(session.is_dragging());
+        assert!(panels.is_animating(), "panels fade out for the drag");
+        assert!(matches!(
+            visible_highlight(&session, &panels),
+            Highlight::Region(_)
+        ));
+        assert_eq!(
+            apply(
+                &mut session,
+                &mut panels,
+                Input::Released(Point::new(550, 1020))
+            ),
+            Some(Outcome::Region(Rect::new(550, 700, 700, 1020)))
+        );
     }
 }

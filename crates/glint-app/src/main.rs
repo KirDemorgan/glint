@@ -59,7 +59,7 @@ fn capture(gpu: &Gpu, renderers: &mut Renderers) -> Result<Outcome, AppError> {
     let bounds = monitors.iter().map(|monitor| monitor.bounds).collect();
     let mut session = SelectionSession::new(windows, bounds);
     session.pointer_moved(cursor, glint_overlay::DragModifiers::default());
-    let overlay = Overlay::open(gpu, renderers, &monitors, &frames, &session)?;
+    let mut overlay = Overlay::open(gpu, renderers, &monitors, &frames, &session)?;
     overlay.focus_at(cursor);
     tracing::info!(elapsed = ?started.elapsed(), "overlay shown");
     Ok(overlay.run(gpu, renderers, &mut session)?)

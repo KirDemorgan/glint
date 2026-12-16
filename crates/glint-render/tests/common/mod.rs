@@ -5,7 +5,7 @@
 
 use glint_capture::Frame;
 use glint_platform::{MonitorId, Rect};
-use glint_render::{Chrome, ChromeRenderer, FrozenFrameRenderer, Gpu, TARGET_FORMAT};
+use glint_render::{Chrome, ChromeRenderer, FrozenFrameRenderer, GlassPane, Gpu, TARGET_FORMAT};
 
 pub fn frame(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Frame {
     let pixels = (0..height)
@@ -24,9 +24,19 @@ pub fn frame(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Fr
 /// Composites `source`, darkened by `dim` and optionally covered with `chrome`, and reads the
 /// result back as packed BGRA.
 pub fn composite(source: &Frame, dim: f32, chrome: Option<&Chrome>) -> Vec<u8> {
+    composite_with_glass(source, dim, chrome, &[])
+}
+
+/// Like [`composite`], with the frame frosted under `glass`.
+pub fn composite_with_glass(
+    source: &Frame,
+    dim: f32,
+    chrome: Option<&Chrome>,
+    glass: &[GlassPane],
+) -> Vec<u8> {
     let gpu = Gpu::new().expect("a DX12 adapter is available");
     let renderer = FrozenFrameRenderer::new(&gpu);
-    let frozen = renderer.upload(&gpu, source);
+    let frozen = renderer.upload(&gpu, source, 8.0);
     if let Some(chrome) = chrome {
         ChromeRenderer::new(&gpu)
             .unwrap()
@@ -62,7 +72,7 @@ pub fn composite(source: &Frame, dim: f32, chrome: Option<&Chrome>) -> Vec<u8> {
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-    renderer.draw(&gpu, &mut encoder, &view, &frozen, dim);
+    renderer.draw(&gpu, &mut encoder, &view, &frozen, dim, glass);
     encoder.copy_texture_to_buffer(
         target.as_image_copy(),
         wgpu::TexelCopyBufferInfo {

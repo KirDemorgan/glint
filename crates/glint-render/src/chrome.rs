@@ -1,10 +1,10 @@
-use parley::{
-    FontContext, FontFamily, FontWeight, LayoutContext, PositionedLayoutItem, StyleProperty,
-};
-use vello::kurbo::{Affine, BezPath, Rect, RoundedRect, Shape, Stroke};
+use parley::FontWeight;
+use vello::kurbo::{Affine, BezPath, Point, Rect, RoundedRect, Shape, Stroke};
 use vello::peniko::{Color, Fill};
-use vello::{AaConfig, Glyph, RenderParams, Renderer, RendererOptions, Scene};
+use vello::{AaConfig, RenderParams, Renderer, RendererOptions, Scene};
 
+use crate::panels::{self, PanelsView};
+use crate::text::{TextStyle, Typesetter};
 use crate::{FrozenFrame, Gpu, RenderError, Result};
 
 const ACCENT_RING: Color = Color::from_rgba8(46, 140, 255, 250);
@@ -23,7 +23,6 @@ const BADGE_PADDING: (f64, f64) = (7.0, 3.0);
 const BADGE_GAP: f64 = 7.0;
 const BADGE_MARGIN: f64 = 6.0;
 const BADGE_RADIUS: f64 = 5.0;
-const FONT_STACK: &str = "\"Segoe UI Variable Text\", \"Segoe UI\", sans-serif";
 
 /// Everything the overlay draws on top of one monitor's frozen frame, in that monitor's physical
 /// pixels.
@@ -36,6 +35,8 @@ pub struct Chrome {
     /// Opacity of the black layer outside the highlight.
     pub dim: f32,
     pub highlight: ChromeHighlight,
+    /// Mode bar, hints and the full-screen button, when this monitor shows them.
+    pub panels: Option<PanelsView>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -57,8 +58,7 @@ pub enum ChromeHighlight {
 pub struct ChromeRenderer {
     renderer: Renderer,
     scene: Scene,
-    fonts: FontContext,
-    layouts: LayoutContext<()>,
+    text: Typesetter,
 }
 
 impl std::fmt::Debug for ChromeRenderer {
@@ -74,8 +74,7 @@ impl ChromeRenderer {
         Ok(Self {
             renderer,
             scene: Scene::new(),
-            fonts: FontContext::new(),
-            layouts: LayoutContext::new(),
+            text: Typesetter::new(),
         })
     }
 
@@ -142,6 +141,9 @@ impl ChromeRenderer {
                 self.draw_badge(label, *rect, bounds, s);
             }
         }
+        if let Some(view) = &chrome.panels {
+            panels::draw(&mut self.scene, &mut self.text, view, s);
+        }
     }
 
     fn fill_outside(&mut self, bounds: Rect, hole: &BezPath, color: Color) {
@@ -183,20 +185,17 @@ impl ChromeRenderer {
     }
 
     fn draw_badge(&mut self, label: &str, selection: Rect, bounds: Rect, s: f64) {
-        let mut builder = self
-            .layouts
-            .ranged_builder(&mut self.fonts, label, s as f32, true);
-        builder.push_default(StyleProperty::FontFamily(FontFamily::Source(
-            FONT_STACK.into(),
-        )));
-        builder.push_default(StyleProperty::FontSize(BADGE_FONT_SIZE));
-        builder.push_default(StyleProperty::FontWeight(FontWeight::SEMI_BOLD));
-        builder.push_default(StyleProperty::FontFeatures("\"tnum\" 1".into()));
-        let mut layout = builder.build(label);
-        layout.break_all_lines(None);
-
-        let text = (f64::from(layout.width()), f64::from(layout.height()));
-        let badge = badge_frame(selection, text, bounds, s);
+        let line = self.text.line(
+            label,
+            TextStyle {
+                size: BADGE_FONT_SIZE,
+                weight: FontWeight::SEMI_BOLD,
+                tabular: true,
+            },
+            s,
+        );
+        let size = line.size();
+        let badge = badge_frame(selection, (size.width, size.height), bounds, s);
         self.scene.fill(
             Fill::NonZero,
             Affine::IDENTITY,
@@ -204,43 +203,25 @@ impl ChromeRenderer {
             None,
             &RoundedRect::from_rect(badge, BADGE_RADIUS * s),
         );
-
-        let origin = (
-            badge.x0 + BADGE_PADDING.0 * s,
-            badge.y0 + BADGE_PADDING.1 * s,
+        line.draw(
+            &mut self.scene,
+            Point::new(
+                badge.x0 + BADGE_PADDING.0 * s,
+                badge.y0 + BADGE_PADDING.1 * s,
+            ),
+            BADGE_TEXT,
         );
-        for line in layout.lines() {
-            for item in line.items() {
-                let PositionedLayoutItem::GlyphRun(run) = item else {
-                    continue;
-                };
-                let (x, y) = (run.offset(), run.baseline());
-                let coords: Vec<i16> = run
-                    .run()
-                    .normalized_coords()
-                    .iter()
-                    .map(|coord| coord.to_bits())
-                    .collect();
-                let mut advance = x;
-                let glyphs = run.glyphs().map(|glyph| {
-                    let positioned = Glyph {
-                        id: glyph.id,
-                        x: advance + glyph.x,
-                        y: y - glyph.y,
-                    };
-                    advance += glyph.advance;
-                    positioned
-                });
-                self.scene
-                    .draw_glyphs(run.run().font())
-                    .font_size(run.run().font_size())
-                    .normalized_coords(&coords)
-                    .transform(Affine::translate(origin))
-                    .brush(BADGE_TEXT)
-                    .hint(true)
-                    .draw(Fill::NonZero, glyphs);
-            }
-        }
+    }
+
+    /// Measures text and places the mode bar, hint and full-screen button inside `area`: the
+    /// monitor's work area in its own physical pixels, so the panels clear the taskbar.
+    pub fn panel_layout(
+        &mut self,
+        area: Rect,
+        scale: f64,
+        text: &'static panels::PanelText,
+    ) -> panels::PanelLayout {
+        panels::layout(&mut self.text, area, scale, text)
     }
 }
 

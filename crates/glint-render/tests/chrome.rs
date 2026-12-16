@@ -1,7 +1,9 @@
 mod common;
 
-use common::{composite, frame, pixel};
-use glint_render::{Chrome, ChromeHighlight};
+use common::{composite, composite_with_glass, frame, pixel};
+use glint_render::{
+    CaptureMode, Chrome, ChromeHighlight, ChromeRenderer, Gpu, PanelText, PanelsView,
+};
 use vello::kurbo::Rect;
 
 const W: u32 = 400;
@@ -19,6 +21,7 @@ fn chrome(highlight: ChromeHighlight) -> Chrome {
         scale: 1.0,
         dim: 0.22,
         highlight,
+        panels: None,
     }
 }
 
@@ -146,4 +149,66 @@ fn a_fading_window_highlight_is_dimmed_in_proportion() {
         r < 128 && b > r && b < full_b,
         "half-faded tint, got b {b} r {r}"
     );
+}
+
+fn with_panels(opacity: f32) -> (Vec<u8>, glint_render::PanelLayout) {
+    const PW: u32 = 640;
+    const PH: u32 = 360;
+    let gpu = Gpu::new().unwrap();
+    let layout = ChromeRenderer::new(&gpu).unwrap().panel_layout(
+        Rect::new(0.0, 0.0, f64::from(PW), f64::from(PH)),
+        1.0,
+        &PanelText::ENGLISH,
+    );
+    let chrome = Chrome {
+        width: PW,
+        height: PH,
+        scale: 1.0,
+        dim: 0.22,
+        highlight: ChromeHighlight::None,
+        panels: Some(PanelsView {
+            layout: layout.clone(),
+            selected: CaptureMode::Screenshot,
+            hovered: None,
+            opacity,
+        }),
+    };
+    let source = frame(PW, PH, |_, _| GRAY);
+    let glass = layout.glass(opacity);
+    (
+        composite_with_glass(&source, 0.0, Some(&chrome), &glass),
+        layout,
+    )
+}
+
+#[test]
+fn panels_draw_a_dark_plate_with_an_accent_on_the_selected_mode() {
+    let (image, layout) = with_panels(1.0);
+    let at = |point: vello::kurbo::Point| pixel(&image, 640, point.x as u32, point.y as u32);
+
+    let gap = at(vello::kurbo::Point::new(
+        layout.modes[0].x1 + 1.0,
+        layout.modes[0].center().y,
+    ));
+    assert!(
+        gap[..3].iter().all(|&c| c < 60),
+        "plate between buttons, got {gap:?}"
+    );
+
+    let selected = at(layout.modes[0].center() + vello::kurbo::Vec2::new(-50.0, 0.0));
+    let plain = at(layout.modes[1].center() + vello::kurbo::Vec2::new(-50.0, 0.0));
+    assert!(
+        selected[0] > plain[0] + 10 && selected[0] > selected[2],
+        "selected mode is tinted blue: {selected:?} vs {plain:?}"
+    );
+    let outside = at(vello::kurbo::Point::new(320.0, 100.0));
+    assert!(outside[..3].iter().all(|&c| near(c, dimmed_gray())));
+}
+
+#[test]
+fn faded_out_panels_leave_only_the_dim() {
+    let (image, layout) = with_panels(0.0);
+    let center = layout.bar.center();
+    let p = pixel(&image, 640, center.x as u32, center.y as u32);
+    assert!(p[..3].iter().all(|&c| near(c, dimmed_gray())), "{p:?}");
 }
