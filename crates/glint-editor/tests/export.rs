@@ -82,8 +82,10 @@ fn every_annotation_lands_on_the_export_and_the_overlay_does_not() {
     drag(&mut editor, Tool::Arrow, (20.0, 200.0), (120.0, 200.0));
     drag(&mut editor, Tool::Rect, (150.0, 20.0), (210.0, 80.0));
     drag(&mut editor, Tool::Ellipse, (220.0, 20.0), (300.0, 80.0));
+    editor.set_tool(editor.tool());
     editor.set_color(2);
     drag(&mut editor, Tool::Marker, (20.0, 100.0), (120.0, 130.0));
+    editor.set_tool(editor.tool());
     editor.set_color(0);
     editor.set_tool(Tool::Freehand);
     editor.pointer_down((150.0, 150.0).into(), Modifiers::default());

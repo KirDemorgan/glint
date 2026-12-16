@@ -34,15 +34,23 @@ fn main() {
         editor.pointer_up((to.0 * w, to.1 * h).into(), plain);
     };
     drag(&mut editor, Tool::Arrow, (0.55, 0.15), (0.35, 0.35));
+    let plain = Modifiers::default();
+    editor.pointer_down((0.45 * w, 0.25 * h).into(), plain);
+    editor.pointer_up((0.52 * w, 0.32 * h).into(), plain);
+    editor.set_tool(editor.tool());
     editor.set_color(4);
     drag(&mut editor, Tool::Rect, (0.05, 0.05), (0.3, 0.3));
+    editor.set_tool(editor.tool());
     editor.set_color(3);
     drag(&mut editor, Tool::Ellipse, (0.6, 0.6), (0.9, 0.85));
+    editor.set_tool(editor.tool());
     editor.set_color(2);
     drag(&mut editor, Tool::Marker, (0.35, 0.45), (0.8, 0.52));
+    editor.set_tool(editor.tool());
     editor.set_color(5);
     drag(&mut editor, Tool::Line, (0.1, 0.9), (0.5, 0.9));
     drag(&mut editor, Tool::Pixelate, (0.62, 0.05), (0.95, 0.4));
+    editor.set_tool(editor.tool());
     editor.set_color(0);
     editor.set_tool(Tool::Freehand);
     editor.pointer_down((0.1 * w, 0.6 * h).into(), Modifiers::default());
@@ -58,6 +66,7 @@ fn main() {
         editor.pointer_up((x * w, 0.7 * h).into(), Modifiers::default());
     }
     editor.set_tool(Tool::Text);
+    editor.set_tool(editor.tool());
     editor.set_color(6);
     editor.pointer_down((0.08 * w, 0.4 * h).into(), Modifiers::default());
     editor.type_text("Привет, Glint!");

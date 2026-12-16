@@ -1,4 +1,6 @@
-use vello::kurbo::{Line, ParamCurveNearest, Point, Rect, Size, Vec2};
+use vello::kurbo::{
+    Line, ParamCurve, ParamCurveExtrema, ParamCurveNearest, Point, QuadBez, Rect, Size, Vec2,
+};
 use vello::peniko::Color;
 
 /// Annotation colours offered in the palette, in order.
@@ -39,9 +41,11 @@ pub struct Style {
 /// The geometry of an annotation, in image pixels.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shape {
+    /// A straight arrow, or one bowed through `bend`, the curve's control point.
     Arrow {
         from: Point,
         to: Point,
+        bend: Option<Point>,
     },
     Line {
         from: Point,
@@ -98,7 +102,8 @@ impl Annotation {
     #[must_use]
     pub fn bounds(&self) -> Rect {
         match &self.shape {
-            Shape::Arrow { from, to } | Shape::Line { from, to } => Rect::from_points(*from, *to),
+            Shape::Arrow { from, to, bend } => arrow_curve(*from, *to, *bend).bounding_box(),
+            Shape::Line { from, to } => Rect::from_points(*from, *to),
             Shape::Rect { rect }
             | Shape::Ellipse { rect }
             | Shape::Marker { rect }
@@ -130,7 +135,11 @@ impl Annotation {
         let near_segment =
             |a: Point, b: Point| Line::new(a, b).nearest(point, 0.1).distance_sq.sqrt() <= reach;
         match &self.shape {
-            Shape::Arrow { from, to } | Shape::Line { from, to } => near_segment(*from, *to),
+            Shape::Arrow { from, to, bend } => {
+                let curve = arrow_curve(*from, *to, *bend);
+                curve.nearest(point, 0.1).distance_sq.sqrt() <= reach
+            }
+            Shape::Line { from, to } => near_segment(*from, *to),
             Shape::Freehand { points } => match points.as_slice() {
                 [single] => single.distance(point) <= reach,
                 many => many.windows(2).any(|pair| near_segment(pair[0], pair[1])),
@@ -153,7 +162,14 @@ impl Annotation {
     /// Moves the annotation by `delta`.
     pub fn translate(&mut self, delta: Vec2) {
         match &mut self.shape {
-            Shape::Arrow { from, to } | Shape::Line { from, to } => {
+            Shape::Arrow { from, to, bend } => {
+                *from += delta;
+                *to += delta;
+                if let Some(bend) = bend {
+                    *bend += delta;
+                }
+            }
+            Shape::Line { from, to } => {
                 *from += delta;
                 *to += delta;
             }
@@ -166,6 +182,18 @@ impl Annotation {
             Shape::Counter { center, .. } => *center += delta,
         }
     }
+}
+
+/// The arrow's shaft: a quadratic curve that is straight when there is no bend.
+#[must_use]
+pub fn arrow_curve(from: Point, to: Point, bend: Option<Point>) -> QuadBez {
+    QuadBez::new(from, bend.unwrap_or_else(|| from.midpoint(to)), to)
+}
+
+/// The point halfway along the arrow, where its bend handle sits.
+#[must_use]
+pub fn arrow_middle(from: Point, to: Point, bend: Option<Point>) -> Point {
+    arrow_curve(from, to, bend).eval(0.5)
 }
 
 /// The parts of a document that edits change, kept whole for undo.
@@ -284,10 +312,35 @@ mod tests {
         let arrow = annotation(Shape::Arrow {
             from: Point::new(0.0, 0.0),
             to: Point::new(100.0, 0.0),
+            bend: None,
         });
         assert!(arrow.hit(Point::new(50.0, 5.0), 3.0));
         assert!(!arrow.hit(Point::new(50.0, 6.0), 3.0));
         assert!(!arrow.hit(Point::new(110.0, 0.0), 3.0));
+    }
+
+    #[test]
+    fn a_bent_arrow_is_hit_along_its_curve_and_moves_with_its_bend() {
+        let mut arrow = annotation(Shape::Arrow {
+            from: Point::new(0.0, 0.0),
+            to: Point::new(100.0, 0.0),
+            bend: Some(Point::new(50.0, 80.0)),
+        });
+        assert_eq!(
+            arrow_middle(
+                Point::ZERO,
+                Point::new(100.0, 0.0),
+                Some(Point::new(50.0, 80.0))
+            ),
+            Point::new(50.0, 40.0)
+        );
+        assert!(arrow.hit(Point::new(50.0, 40.0), 1.0));
+        assert!(!arrow.hit(Point::new(50.0, 0.0), 1.0), "the chord is empty");
+        assert!((arrow.bounds().y1 - 40.0).abs() < 1e-9);
+        arrow.translate(Vec2::new(10.0, 0.0));
+        assert!(
+            matches!(arrow.shape, Shape::Arrow { bend: Some(bend), .. } if bend == Point::new(60.0, 80.0))
+        );
     }
 
     #[test]

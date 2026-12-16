@@ -3,14 +3,19 @@
 
 mod document;
 mod editor;
+mod handles;
 mod history;
 mod paint;
 mod toolbar;
 mod view;
 mod window;
 
-pub use document::{Annotation, AnnotationId, Contents, Document, PALETTE, Shape, Style, WEIGHTS};
+pub use document::{
+    Annotation, AnnotationId, Contents, Document, PALETTE, Shape, Style, WEIGHTS, arrow_curve,
+    arrow_middle,
+};
 pub use editor::{Editor, Modifiers, Tool};
+pub use handles::{Handle, reshape};
 pub use history::History;
 pub use paint::{Overlay, Painter};
 pub use toolbar::{Control, Toolbar, ToolbarState};

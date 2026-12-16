@@ -1,8 +1,7 @@
-use std::f64::consts::FRAC_PI_4;
-
 use vello::kurbo::{Point, Rect, Vec2};
 
 use crate::document::{PALETTE, WEIGHTS};
+use crate::handles::{Handle, reshape, snap_angle, square};
 use crate::{AnnotationId, Contents, Document, History, Shape, Style};
 
 /// Shapes smaller than this many image pixels on both sides are taken for stray clicks.
@@ -64,6 +63,12 @@ enum Gesture {
     },
     Crop {
         start: Point,
+        before: Contents,
+    },
+    Reshape {
+        id: AnnotationId,
+        handle: Handle,
+        original: Shape,
         before: Contents,
     },
 }
@@ -190,9 +195,30 @@ impl Editor {
         }
     }
 
+    /// The handle of the selected annotation under `point`.
+    #[must_use]
+    pub fn handle_at(&self, point: Point) -> Option<Handle> {
+        let annotation = self.document.get(self.selected?)?;
+        annotation.handle_at(point, self.tolerance * 1.6)
+    }
+
     pub fn pointer_down(&mut self, point: Point, modifiers: Modifiers) {
         self.finish_text();
         let before = self.document.contents.clone();
+        if let (Some(id), Some(handle)) = (self.selected, self.handle_at(point))
+            && let Some(annotation) = self.document.get(id)
+        {
+            self.gesture = Some(Gesture::Reshape {
+                id,
+                handle,
+                original: annotation.shape.clone(),
+                before,
+            });
+            return;
+        }
+        if self.tool != Tool::Select {
+            self.selected = None;
+        }
         match self.tool {
             Tool::Select => {
                 self.selected = self.document.hit(point, self.tolerance);
@@ -268,6 +294,18 @@ impl Editor {
             Some(Gesture::Crop { start, .. }) => {
                 self.document.contents.crop = Some(Rect::from_points(*start, clamped));
             }
+            Some(Gesture::Reshape {
+                id,
+                handle,
+                original,
+                ..
+            }) => {
+                let shape = reshape(original, *handle, point, modifiers.shift, self.tolerance);
+                let id = *id;
+                if let Some(annotation) = self.document.get_mut(id) {
+                    annotation.shape = shape;
+                }
+            }
             None => {}
         }
     }
@@ -284,12 +322,18 @@ impl Editor {
                 });
                 if keep {
                     self.history.record(before);
+                    self.selected = Some(id);
                 } else {
                     self.document.remove(id);
                 }
             }
             Some(Gesture::Move { before, moved, .. }) => {
                 if moved {
+                    self.history.record(before);
+                }
+            }
+            Some(Gesture::Reshape { before, .. }) => {
+                if self.document.contents != before {
                     self.history.record(before);
                 }
             }
@@ -364,6 +408,18 @@ impl Editor {
         }
     }
 
+    /// Moves the selected annotation by `delta` image pixels.
+    pub fn nudge(&mut self, delta: Vec2) {
+        let Some(id) = self.selected else {
+            return;
+        };
+        let before = self.document.contents.clone();
+        if let Some(annotation) = self.document.get_mut(id) {
+            annotation.translate(delta);
+            self.history.record(before);
+        }
+    }
+
     pub fn delete_selected(&mut self) {
         let Some(id) = self.selected.take() else {
             return;
@@ -416,6 +472,7 @@ fn shape_from(tool: Tool, start: Point, end: Point, modifiers: Modifiers) -> Sha
         Tool::Arrow => Shape::Arrow {
             from: start,
             to: line_end,
+            bend: None,
         },
         Tool::Line => Shape::Line {
             from: start,
@@ -429,18 +486,6 @@ fn shape_from(tool: Tool, start: Point, end: Point, modifiers: Modifiers) -> Sha
         },
         Tool::Rect | Tool::Select | Tool::Text | Tool::Counter | Tool::Crop => Shape::Rect { rect },
     }
-}
-
-fn square(start: Point, end: Point) -> Point {
-    let delta = end - start;
-    let side = delta.x.abs().max(delta.y.abs());
-    start + Vec2::new(side.copysign(delta.x), side.copysign(delta.y))
-}
-
-fn snap_angle(start: Point, end: Point) -> Point {
-    let delta = end - start;
-    let angle = (delta.atan2() / FRAC_PI_4).round() * FRAC_PI_4;
-    start + Vec2::from_angle(angle) * delta.hypot()
 }
 
 #[cfg(test)]
@@ -481,7 +526,8 @@ mod tests {
             shapes(&editor),
             [Shape::Arrow {
                 from: Point::new(10.0, 10.0),
-                to: Point::new(110.0, 60.0)
+                to: Point::new(110.0, 60.0),
+                bend: None,
             }]
         );
         drag(&mut editor, (50.0, 50.0), (51.0, 51.0), PLAIN);
@@ -529,6 +575,72 @@ mod tests {
             drag(&mut editor, (20.0, 20.0), (80.0, 90.0), PLAIN);
             assert!(matches(&shapes(&editor)[0]), "{tool:?}");
         }
+    }
+
+    #[test]
+    fn a_drawn_shape_stays_selected_and_its_handles_reshape_it_with_undo() {
+        let mut editor = editor();
+        editor.set_tool(Tool::Rect);
+        drag(&mut editor, (10.0, 10.0), (60.0, 60.0), PLAIN);
+        assert!(editor.selected().is_some());
+        assert_eq!(
+            editor.handle_at(Point::new(60.0, 60.0)),
+            Some(Handle::Box { x: 1, y: 1 })
+        );
+        drag(&mut editor, (60.0, 60.0), (100.0, 80.0), PLAIN);
+        assert_eq!(
+            shapes(&editor),
+            [Shape::Rect {
+                rect: Rect::new(10.0, 10.0, 100.0, 80.0)
+            }]
+        );
+        editor.undo();
+        assert_eq!(
+            shapes(&editor),
+            [Shape::Rect {
+                rect: Rect::new(10.0, 10.0, 60.0, 60.0)
+            }]
+        );
+
+        editor.set_tool(Tool::Arrow);
+        drag(&mut editor, (100.0, 200.0), (300.0, 200.0), PLAIN);
+        drag(&mut editor, (200.0, 200.0), (200.0, 160.0), PLAIN);
+        assert!(matches!(
+            &shapes(&editor)[1],
+            Shape::Arrow { bend: Some(_), .. }
+        ));
+        drag(&mut editor, (200.0, 160.0), (200.0, 160.0), PLAIN);
+        let steps_before = editor.can_undo();
+        assert!(steps_before);
+        drag(&mut editor, (150.0, 100.0), (250.0, 120.0), PLAIN);
+        assert_eq!(
+            shapes(&editor).len(),
+            3,
+            "away from the handles a new arrow is drawn"
+        );
+    }
+
+    #[test]
+    fn nudging_moves_the_selection_one_step_at_a_time() {
+        let mut editor = editor();
+        editor.nudge(Vec2::new(1.0, 0.0));
+        editor.set_tool(Tool::Ellipse);
+        drag(&mut editor, (10.0, 10.0), (30.0, 30.0), PLAIN);
+        editor.nudge(Vec2::new(10.0, 0.0));
+        editor.nudge(Vec2::new(0.0, -1.0));
+        assert_eq!(
+            shapes(&editor),
+            [Shape::Ellipse {
+                rect: Rect::new(20.0, 9.0, 40.0, 29.0)
+            }]
+        );
+        editor.undo();
+        assert_eq!(
+            shapes(&editor),
+            [Shape::Ellipse {
+                rect: Rect::new(20.0, 10.0, 40.0, 30.0)
+            }]
+        );
     }
 
     #[test]

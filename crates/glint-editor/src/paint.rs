@@ -4,14 +4,16 @@ use glint_capture::Frame;
 use glint_render::{ChromeRenderer, FontWeight, Gpu, Line as TextLine, TextStyle, Typesetter};
 use vello::Scene;
 use vello::kurbo::{
-    Affine, BezPath, Cap, Circle, Ellipse, Join, Line, Point, Rect, RoundedRect, Stroke, Vec2,
+    Affine, BezPath, Cap, Circle, Ellipse, Join, Line, ParamCurve, ParamCurveArclen, Point,
+    QuadBez, Rect, RoundedRect, Stroke, Vec2,
 };
 use vello::peniko::{
     BlendMode, Blob, Color, Compose, Fill, ImageAlphaType, ImageBrush, ImageData, ImageFormat,
     ImageQuality, Mix,
 };
 
-use crate::{Annotation, AnnotationId, Document, Shape};
+use crate::document::arrow_curve;
+use crate::{Annotation, AnnotationId, Document, Handle, Shape};
 
 /// Mosaic block size in logical pixels; scaled by the capture's display scale.
 const PIXELATE_BLOCK: f64 = 12.0;
@@ -92,17 +94,7 @@ impl Painter {
             1.0
         };
         if let Some(annotation) = overlay.selected.and_then(|id| document.get(id)) {
-            let frame = annotation.bounds().inflate(
-                annotation.style.width / 2.0 + 4.0 * pixel,
-                annotation.style.width / 2.0 + 4.0 * pixel,
-            );
-            scene.stroke(
-                &Stroke::new(1.5 * pixel).with_dashes(0.0, [5.0 * pixel, 4.0 * pixel]),
-                view,
-                SELECTION,
-                None,
-                &frame,
-            );
+            paint_selection(scene, annotation, view, pixel);
         }
         if let Some(annotation) = overlay.typing.and_then(|id| document.get(id))
             && let Shape::Text { origin, text } = &annotation.shape
@@ -134,8 +126,14 @@ impl Painter {
             .with_caps(Cap::Round)
             .with_join(Join::Round);
         match &annotation.shape {
-            Shape::Arrow { from, to } => {
-                paint_arrow(scene, *from, *to, style.width, style.color, view);
+            Shape::Arrow { from, to, bend } => {
+                paint_arrow(
+                    scene,
+                    arrow_curve(*from, *to, *bend),
+                    style.width,
+                    style.color,
+                    view,
+                );
             }
             Shape::Line { from, to } => {
                 scene.stroke(&stroke, view, style.color, None, &Line::new(*from, *to));
@@ -298,6 +296,39 @@ impl Painter {
     }
 }
 
+/// Handles of the selected annotation, or a dashed frame around one that has none.
+fn paint_selection(scene: &mut Scene, annotation: &Annotation, view: Affine, pixel: f64) {
+    let handles = annotation.handles();
+    if handles.is_empty() {
+        let margin = annotation.style.width / 2.0 + 4.0 * pixel;
+        scene.stroke(
+            &Stroke::new(1.5 * pixel).with_dashes(0.0, [5.0 * pixel, 4.0 * pixel]),
+            view,
+            SELECTION,
+            None,
+            &annotation.bounds().inflate(margin, margin),
+        );
+        return;
+    }
+    for (handle, at) in handles {
+        let knob = Circle::new(at, 5.0 * pixel);
+        let fill = if handle == Handle::Bend {
+            SELECTION
+        } else {
+            Color::WHITE
+        };
+        scene.draw_blurred_rounded_rect(
+            view * Affine::translate((0.0, pixel)),
+            Rect::from_center_size(at, (10.0 * pixel, 10.0 * pixel)),
+            Color::from_rgba8(0, 0, 0, 90),
+            5.0 * pixel,
+            2.0 * pixel,
+        );
+        scene.fill(Fill::NonZero, view, fill, None, &knob);
+        scene.stroke(&Stroke::new(1.5 * pixel), view, SELECTION, None, &knob);
+    }
+}
+
 fn draw_line(scene: &mut Scene, line: &TextLine, view: Affine, origin: Point, color: Color) {
     let mut glyphs = Scene::new();
     line.draw(&mut glyphs, origin, color);
@@ -315,24 +346,34 @@ fn contrast_on(color: Color) -> Color {
     }
 }
 
-fn paint_arrow(scene: &mut Scene, from: Point, to: Point, width: f64, color: Color, view: Affine) {
-    let delta = to - from;
-    let length = delta.hypot();
+fn paint_arrow(scene: &mut Scene, curve: QuadBez, width: f64, color: Color, view: Affine) {
+    let length = curve.arclen(0.05);
     if length < f64::EPSILON {
         return;
     }
-    let direction = delta / length;
+    let tangent = curve.p2 - curve.p1;
+    let tangent = if tangent.hypot() > f64::EPSILON {
+        tangent
+    } else {
+        curve.p2 - curve.p0
+    };
+    let direction = tangent / tangent.hypot();
     let head = (width * 4.2).max(10.0).min(length * 0.6);
     let half = head * 0.55;
+    let to = curve.p2;
     let base = to - direction * head;
     let normal = Vec2::new(-direction.y, direction.x);
-    let shaft_end = to - direction * (head * 0.8);
+    let shaft_end = curve.inv_arclen((length - head * 0.8).max(0.0), 0.05);
+    let mut shaft = BezPath::new();
+    shaft.move_to(curve.p0);
+    let part = curve.subsegment(0.0..shaft_end);
+    shaft.quad_to(part.p1, part.p2);
     scene.stroke(
         &Stroke::new(width).with_caps(Cap::Round),
         view,
         color,
         None,
-        &Line::new(from, shaft_end),
+        &shaft,
     );
     let mut tip = BezPath::new();
     tip.move_to(to);
