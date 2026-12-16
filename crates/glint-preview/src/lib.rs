@@ -2,6 +2,7 @@
 //! opens the screenshot; it slides away on its own a few seconds later.
 
 mod card;
+mod drag;
 mod motion;
 mod window;
 
@@ -14,6 +15,7 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{IDC_ARROW, IDC_HAND, LoadCursorW, SetCursor};
 
 pub use card::{CardAction, CardFrame, CardState, PointerInput};
+pub use drag::{DragImage, file_data_object};
 pub use motion::{CardMotion, LIFETIME};
 use window::{CardWindow, WindowInput};
 
@@ -49,6 +51,8 @@ pub struct Preview {
     path: PathBuf,
     last_tick: Instant,
     shown: Option<CardFrame>,
+    /// The card as drawn, without its shadow, to show under the pointer while dragging.
+    card_art: DragImage,
 }
 
 impl Preview {
@@ -68,6 +72,7 @@ impl Preview {
         let window =
             CardWindow::create(layout.window_width, layout.window_height, &plain, &hovered)?;
         let origin = layout.resting_origin(work_area);
+        let card_art = card_art(&plain, &layout);
         let mut preview = Self {
             window,
             state: CardState::new(layout),
@@ -75,6 +80,7 @@ impl Preview {
             path: path.to_owned(),
             last_tick: Instant::now(),
             shown: None,
+            card_art,
         };
         preview.present()?;
         Ok(preview)
@@ -107,8 +113,12 @@ impl Preview {
                     if matches!(pointer, PointerInput::Moved { .. }) {
                         set_cursor(self.state.hovered().is_some());
                     }
-                    if clicked == Some(CardAction::Open) {
-                        action = Some(PreviewAction::Open(self.path.clone()));
+                    match clicked {
+                        Some(CardAction::Open) => {
+                            action = Some(PreviewAction::Open(self.path.clone()));
+                        }
+                        Some(CardAction::Drag { x, y }) => self.drag(x, y),
+                        Some(CardAction::Close) | None => {}
                     }
                 }
                 WindowInput::Tick => {
@@ -123,6 +133,27 @@ impl Preview {
             self.state.dismiss();
         }
         action
+    }
+
+    fn drag(&mut self, x: f64, y: f64) {
+        if let Err(error) = self.present() {
+            tracing::warn!(%error, "card stays visible during the drag");
+        }
+        let card = self.state.layout().card;
+        #[expect(clippy::cast_possible_truncation, reason = "a point inside the card")]
+        let grip = ((x - card.x0).round() as i32, (y - card.y0).round() as i32);
+        let image = DragImage {
+            grip,
+            ..self.card_art.clone()
+        };
+        let dropped =
+            drag::drag_file(self.window.hwnd(), &self.path, &image).unwrap_or_else(|error| {
+                tracing::error!(%error, "could not drag the screenshot");
+                false
+            });
+        tracing::info!(dropped, path = %self.path.display(), "screenshot dragged");
+        self.state.drag_finished(dropped);
+        self.last_tick = Instant::now();
     }
 
     /// Starts sliding the card away.
@@ -150,6 +181,21 @@ impl Preview {
         self.shown = Some(frame);
         Ok(())
     }
+}
+
+fn card_art(plain: &[u8], layout: &CardLayout) -> DragImage {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the card lies inside its window"
+    )]
+    let area = (
+        layout.card.x0 as u32,
+        layout.card.y0 as u32,
+        layout.card.width() as u32,
+        layout.card.height() as u32,
+    );
+    DragImage::crop(plain, layout.window_width, area, (0, 0))
 }
 
 fn set_cursor(over_card: bool) {

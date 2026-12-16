@@ -33,6 +33,7 @@ tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 wgpu = { version = "30.0.2", default-features = false, features = ["dx12", "wgsl", "std"] }
 vello = { version = "0.12.1", default-features = false, features = ["wgpu"] }
 windows = "0.101.0"
+windows-core = "0.101.0"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

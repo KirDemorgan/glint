@@ -9,7 +9,9 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, KillTimer, MA_NOACTIVATE, RegisterClassExW,
     SW_SHOWNOACTIVATE, SetTimer, ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WM_LBUTTONDOWN,
@@ -85,6 +87,19 @@ unsafe extern "system" fn window_proc(
         return LRESULT(MA_NOACTIVATE as isize);
     }
     if let Some(input) = classify(message, lparam) {
+        // SAFETY: keeps pointer messages coming while the button is held, so a drag that leaves
+        // the card before it is recognised, or a release outside it, still reaches the card.
+        unsafe {
+            match message {
+                WM_LBUTTONDOWN => {
+                    SetCapture(hwnd);
+                }
+                WM_LBUTTONUP => {
+                    let _ = ReleaseCapture();
+                }
+                _ => {}
+            }
+        }
         if message == WM_MOUSEMOVE {
             let mut track = TRACKMOUSEEVENT {
                 cbSize: size_of::<TRACKMOUSEEVENT>() as u32,

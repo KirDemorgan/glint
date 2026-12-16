@@ -6,6 +6,8 @@ use crate::motion::CardMotion;
 
 /// Share of the card's width it travels while sliding in and out.
 const SLIDE_SHARE: f64 = 0.45;
+/// How far a pressed pointer moves, in logical pixels, before the press becomes a drag.
+const DRAG_DISTANCE: f64 = 4.0;
 
 /// Pointer activity over the card's window, in window-local physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -16,11 +18,16 @@ pub enum PointerInput {
     Released { x: f64, y: f64 },
 }
 
-/// What a click on the card asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What the pointer asked of the card.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CardAction {
     Open,
     Close,
+    /// Start dragging the file, held at this window-local point.
+    Drag {
+        x: f64,
+        y: f64,
+    },
 }
 
 /// How the card looks in one frame.
@@ -38,7 +45,8 @@ pub struct CardState {
     layout: CardLayout,
     motion: CardMotion,
     hovered: Option<CardPart>,
-    pressed: Option<CardPart>,
+    pressed: Option<(CardPart, f64, f64)>,
+    dragging: bool,
 }
 
 impl CardState {
@@ -50,6 +58,7 @@ impl CardState {
             motion: CardMotion::enter(distance),
             hovered: None,
             pressed: None,
+            dragging: false,
         }
     }
 
@@ -65,11 +74,22 @@ impl CardState {
     }
 
     pub fn pointer(&mut self, input: PointerInput) -> Option<CardAction> {
-        if self.motion.is_leaving() {
+        if self.motion.is_leaving() || self.dragging {
             return None;
         }
         match input {
             PointerInput::Moved { x, y } => {
+                if let Some((CardPart::Card, from_x, from_y)) = self.pressed
+                    && (x - from_x).hypot(y - from_y) > DRAG_DISTANCE * self.layout.scale
+                {
+                    self.pressed = None;
+                    self.hovered = None;
+                    self.dragging = true;
+                    return Some(CardAction::Drag {
+                        x: from_x,
+                        y: from_y,
+                    });
+                }
                 self.hovered = self.layout.hit(x, y);
                 self.motion.set_hovered(self.hovered.is_some());
                 None
@@ -81,11 +101,11 @@ impl CardState {
                 None
             }
             PointerInput::Pressed { x, y } => {
-                self.pressed = self.layout.hit(x, y);
+                self.pressed = self.layout.hit(x, y).map(|part| (part, x, y));
                 None
             }
             PointerInput::Released { x, y } => {
-                let pressed = self.pressed.take()?;
+                let (pressed, _, _) = self.pressed.take()?;
                 if self.layout.hit(x, y) != Some(pressed) {
                     return None;
                 }
@@ -104,6 +124,16 @@ impl CardState {
         self.motion.dismiss();
     }
 
+    /// The drag the card started is over; a dropped file takes the card with it.
+    pub fn drag_finished(&mut self, dropped: bool) {
+        self.dragging = false;
+        if dropped {
+            self.motion.vanish();
+        } else {
+            self.motion.linger();
+        }
+    }
+
     pub fn advance(&mut self, elapsed: Duration) {
         self.motion.advance(elapsed);
     }
@@ -117,7 +147,11 @@ impl CardState {
         )]
         CardFrame {
             offset: self.motion.offset().round() as i32,
-            opacity: (self.motion.opacity() * 255.0).round() as u8,
+            opacity: if self.dragging {
+                0
+            } else {
+                (self.motion.opacity() * 255.0).round() as u8
+            },
             hovered: self.hovered.is_some(),
         }
     }
@@ -214,6 +248,55 @@ mod tests {
         state.pointer(PointerInput::Pressed { x, y });
         state.pointer(PointerInput::Left);
         assert_eq!(state.pointer(PointerInput::Released { x, y }), None);
+    }
+
+    #[test]
+    fn pulling_the_card_starts_a_drag_that_hides_it_until_it_ends() {
+        let mut state = settled();
+        let (x, y) = middle(&state);
+        state.pointer(PointerInput::Pressed { x, y });
+        assert_eq!(
+            state.pointer(PointerInput::Moved { x: x + 3.0, y }),
+            None,
+            "a jitter"
+        );
+        assert_eq!(
+            state.pointer(PointerInput::Moved {
+                x: x + 9.0,
+                y: y + 2.0
+            }),
+            Some(CardAction::Drag { x, y })
+        );
+        assert_eq!(state.frame().opacity, 0);
+        assert_eq!(state.pointer(PointerInput::Released { x, y }), None);
+
+        state.drag_finished(false);
+        assert_eq!(state.frame().opacity, 255, "back after a cancelled drag");
+        state.advance(Duration::from_secs(2));
+        assert!(!state.is_finished(), "and stays a little longer");
+
+        let mut dropped = settled();
+        dropped.pointer(PointerInput::Pressed { x, y });
+        dropped.pointer(PointerInput::Moved { x, y: y - 20.0 });
+        dropped.drag_finished(true);
+        assert!(dropped.is_finished());
+    }
+
+    #[test]
+    fn the_close_button_cannot_be_dragged() {
+        let mut state = settled();
+        let close = state.layout().close.center();
+        state.pointer(PointerInput::Pressed {
+            x: close.x,
+            y: close.y,
+        });
+        assert_eq!(
+            state.pointer(PointerInput::Moved {
+                x: close.x + 30.0,
+                y: close.y + 30.0
+            }),
+            None
+        );
     }
 
     #[test]

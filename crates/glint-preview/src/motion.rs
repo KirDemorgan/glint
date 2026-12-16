@@ -57,6 +57,18 @@ impl CardMotion {
             .animate_to(0.0, FADE_OUT, CubicBezier::EASE_OUT);
     }
 
+    /// Gives the card at least a short while longer before it leaves on its own.
+    pub fn linger(&mut self) {
+        self.remaining = self.remaining.max(LINGER);
+    }
+
+    /// Hides the card at once, as when its file was dropped somewhere.
+    pub fn vanish(&mut self) {
+        self.leaving = true;
+        self.slide.snap(self.distance);
+        self.opacity = Tween::resting(0.0);
+    }
+
     pub fn advance(&mut self, elapsed: Duration) {
         self.slide.advance(Spring::SNAPPY, elapsed);
         self.opacity.advance(elapsed);
@@ -149,6 +161,21 @@ mod tests {
         assert!(!motion.is_leaving());
         run(&mut motion, Duration::from_millis(200));
         assert!(motion.is_leaving());
+    }
+
+    #[test]
+    fn vanishing_ends_at_once_and_lingering_extends_a_short_lifetime() {
+        let mut motion = CardMotion::enter(80.0);
+        run(
+            &mut motion,
+            LIFETIME.saturating_sub(Duration::from_millis(200)),
+        );
+        motion.linger();
+        run(&mut motion, Duration::from_secs(2));
+        assert!(!motion.is_leaving());
+        motion.vanish();
+        assert!(motion.is_finished());
+        assert_eq!(motion.opacity(), 0.0);
     }
 
     #[test]
