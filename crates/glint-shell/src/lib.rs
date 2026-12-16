@@ -14,7 +14,7 @@ pub use autostart::{Autostart, BACKGROUND_FLAG};
 pub use explorer::open_path;
 pub use hook::HotkeyHook;
 pub use hotkey::{Hotkey, HotkeyError, Modifiers};
-pub use icon::{Icon, app_icon_pixels};
+pub use icon::{Icon, app_icon_pixels, set_window_icons};
 pub use instance::SingleInstance;
 pub use settings::Settings;
 pub use tray::{HostWindow, MenuEntry, ShellEvent, TrayIcon, show_menu};

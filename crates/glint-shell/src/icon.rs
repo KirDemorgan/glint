@@ -1,10 +1,12 @@
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
     DeleteObject,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateIconIndirect, DestroyIcon, HICON, ICONINFO, SM_CXSMICON,
+    CreateIconIndirect, DestroyIcon, HICON, ICON_BIG, ICON_SMALL, ICONINFO, SM_CXSMICON,
+    SendMessageW, WM_SETICON,
 };
 
 use crate::{Result, Win32Context};
@@ -146,6 +148,21 @@ impl Icon {
             let _ = DeleteObject(color.into());
             let _ = DeleteObject(mask.into());
             Ok(Self(icon.context("CreateIconIndirect")?))
+        }
+    }
+}
+
+/// Gives a window the app mark in its title bar and on the taskbar. The icons must outlive it.
+pub fn set_window_icons(window: HWND, small: &Icon, big: &Icon) {
+    for (kind, icon) in [(ICON_SMALL, small), (ICON_BIG, big)] {
+        // SAFETY: the window keeps only the handle; the caller keeps the icon alive.
+        unsafe {
+            SendMessageW(
+                window,
+                WM_SETICON,
+                Some(WPARAM(kind as usize)),
+                Some(LPARAM(icon.0.0 as isize)),
+            );
         }
     }
 }

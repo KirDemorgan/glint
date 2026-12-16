@@ -5,6 +5,7 @@ mod menu;
 use std::time::Instant;
 
 use glint_capture::Frame;
+use glint_editor::{EditorEvent, EditorText, EditorWindow, Placement};
 use glint_overlay::{Outcome, Overlay, Renderers, SelectionSession};
 use glint_platform::{Language, Monitor, Point, Rect};
 use glint_preview::{Preview, PreviewAction};
@@ -79,6 +80,17 @@ struct App {
     gpu: Gpu,
     renderers: Renderers,
     preview: Option<Preview>,
+    /// The capture the preview card shows, kept to open it in the editor.
+    last_capture: Option<LastCapture>,
+    editors: Vec<EditorWindow>,
+    window_icons: (Icon, Icon),
+}
+
+/// A capture and where it was saved, ready for the editor.
+struct LastCapture {
+    image: Frame,
+    path: std::path::PathBuf,
+    placement: Placement,
 }
 
 impl App {
@@ -118,6 +130,12 @@ impl App {
             gpu,
             renderers,
             preview: None,
+            last_capture: None,
+            editors: Vec::new(),
+            window_icons: (
+                Icon::app(Icon::tray_size())?,
+                Icon::app(Icon::tray_size() * 2)?,
+            ),
         })
     }
 
@@ -134,6 +152,7 @@ impl App {
                 self.handle(event);
             }
             self.update_preview();
+            self.update_editors();
         }
         tracing::info!("glint exiting");
     }
@@ -179,6 +198,14 @@ impl App {
             return;
         };
         let scale = f64::from(monitor.scale());
+        self.last_capture = Some(LastCapture {
+            image: image.clone(),
+            path: path.to_owned(),
+            placement: Placement {
+                work_area: monitor.work_area,
+                capture_scale: scale,
+            },
+        });
         match Preview::show(
             &self.gpu,
             &mut self.renderers.chrome,
@@ -204,15 +231,51 @@ impl App {
         let Some(preview) = &mut self.preview else {
             return;
         };
-        if let Some(PreviewAction::Open(path)) = preview.update() {
-            tracing::info!(path = %path.display(), "opening the screenshot");
-            if let Err(error) = glint_shell::open_path(&path) {
-                tracing::error!(%error, "could not open the screenshot");
-            }
-        }
+        let action = preview.update();
         if preview.is_finished() {
             self.preview = None;
         }
+        if let Some(PreviewAction::Open(path)) = action {
+            self.open_editor(&path);
+        }
+    }
+
+    fn open_editor(&mut self, path: &std::path::Path) {
+        let Some(capture) = self.last_capture.as_ref().filter(|c| c.path == path) else {
+            tracing::warn!(path = %path.display(), "the capture is gone; opening the file instead");
+            if let Err(error) = glint_shell::open_path(path) {
+                tracing::error!(%error, "could not open the screenshot");
+            }
+            return;
+        };
+        let text = match Language::of_user_interface() {
+            Language::Russian => &EditorText::RUSSIAN,
+            Language::English => &EditorText::ENGLISH,
+        };
+        match EditorWindow::open(
+            &self.gpu,
+            capture.image.clone(),
+            &capture.path,
+            capture.placement,
+            text,
+        ) {
+            Ok(editor) => {
+                glint_shell::set_window_icons(
+                    editor.hwnd(),
+                    &self.window_icons.0,
+                    &self.window_icons.1,
+                );
+                tracing::info!(path = %path.display(), "editor opened");
+                self.editors.push(editor);
+            }
+            Err(error) => tracing::error!(%error, "could not open the editor"),
+        }
+    }
+
+    fn update_editors(&mut self) {
+        let (gpu, renderer) = (&self.gpu, &mut self.renderers.chrome);
+        self.editors
+            .retain_mut(|editor| editor.update(gpu, renderer) != Some(EditorEvent::Closed));
     }
 
     fn show_menu(&mut self, x: i32, y: i32) {
