@@ -18,6 +18,8 @@ use crate::{Annotation, AnnotationId, Beautify, Document, Handle, Shape};
 /// Mosaic block size in logical pixels; scaled by the capture's display scale.
 const PIXELATE_BLOCK: f64 = 12.0;
 const MARKER_OPACITY: f32 = 0.42;
+const REDACT: Color = Color::from_rgb8(18, 18, 20);
+const SPOTLIGHT_DIM: Color = Color::from_rgba8(0, 0, 0, 150);
 const TEXT_SHADOW: Color = Color::from_rgba8(0, 0, 0, 110);
 
 /// What the editor draws over the document while it is being edited.
@@ -89,6 +91,7 @@ impl Painter {
             &RoundedRect::from_rect(visible, radius),
         );
         scene.draw_image(&ImageBrush::new(self.image.clone()), view);
+        paint_spotlights(scene, document, visible, view);
         let mut used = Vec::new();
         for annotation in &document.contents.annotations {
             self.paint_annotation(scene, document, annotation, view, &mut used);
@@ -196,6 +199,11 @@ impl Painter {
             Shape::Counter { center, number } => {
                 self.paint_counter(scene, annotation, *center, *number, view);
             }
+            Shape::Redact { rect } => {
+                let shape = RoundedRect::from_rect(*rect, 2.0 * document.scale);
+                scene.fill(Fill::NonZero, view, REDACT, None, &shape);
+            }
+            Shape::Spotlight { .. } => {}
             Shape::Pixelate { rect } => {
                 let block = (PIXELATE_BLOCK * document.scale).round().max(2.0);
                 let key = rect_key(*rect);
@@ -302,6 +310,39 @@ impl Painter {
             pixels,
         })
     }
+}
+
+/// Dims the capture outside every spotlight at once, so overlapping spotlights stay clear.
+/// Annotations are drawn afterwards and stay bright, since they often point into the light.
+fn paint_spotlights(scene: &mut Scene, document: &Document, visible: Rect, view: Affine) {
+    let spots: Vec<Rect> = document
+        .contents
+        .annotations
+        .iter()
+        .filter_map(|annotation| match annotation.shape {
+            Shape::Spotlight { rect } => Some(rect),
+            _ => None,
+        })
+        .collect();
+    if spots.is_empty() {
+        return;
+    }
+    let radius = 10.0 * document.scale;
+    scene.push_layer(Fill::NonZero, BlendMode::default(), 1.0, view, &visible);
+    scene.fill(Fill::NonZero, view, SPOTLIGHT_DIM, None, &visible);
+    for spot in spots {
+        let hole = RoundedRect::from_rect(spot, radius);
+        scene.push_layer(
+            Fill::NonZero,
+            BlendMode::new(Mix::Normal, Compose::DestOut),
+            1.0,
+            view,
+            &hole,
+        );
+        scene.fill(Fill::NonZero, view, Color::BLACK, None, &hole);
+        scene.pop_layer();
+    }
+    scene.pop_layer();
 }
 
 /// The gradient around the screenshot and the soft shadow under it.

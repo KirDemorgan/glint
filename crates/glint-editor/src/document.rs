@@ -84,6 +84,14 @@ pub enum Shape {
     Pixelate {
         rect: Rect,
     },
+    /// Covers the rectangle with a solid fill, for what must not be guessed at all.
+    Redact {
+        rect: Rect,
+    },
+    /// Dims everything outside the rectangle.
+    Spotlight {
+        rect: Rect,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -115,7 +123,9 @@ impl Annotation {
             Shape::Rect { rect }
             | Shape::Ellipse { rect }
             | Shape::Marker { rect }
-            | Shape::Pixelate { rect } => *rect,
+            | Shape::Pixelate { rect }
+            | Shape::Redact { rect }
+            | Shape::Spotlight { rect } => *rect,
             Shape::Freehand { points } => points
                 .iter()
                 .fold(Rect::from_points(points[0], points[0]), |bounds, point| {
@@ -152,9 +162,11 @@ impl Annotation {
                 [single] => single.distance(point) <= reach,
                 many => many.windows(2).any(|pair| near_segment(pair[0], pair[1])),
             },
-            Shape::Rect { rect } | Shape::Marker { rect } | Shape::Pixelate { rect } => {
-                rect.inflate(reach, reach).contains(point)
-            }
+            Shape::Rect { rect }
+            | Shape::Marker { rect }
+            | Shape::Pixelate { rect }
+            | Shape::Redact { rect }
+            | Shape::Spotlight { rect } => rect.inflate(reach, reach).contains(point),
             Shape::Ellipse { rect } => {
                 let radii = Vec2::new(rect.width() / 2.0 + reach, rect.height() / 2.0 + reach);
                 let offset = point - rect.center();
@@ -184,7 +196,9 @@ impl Annotation {
             Shape::Rect { rect }
             | Shape::Ellipse { rect }
             | Shape::Marker { rect }
-            | Shape::Pixelate { rect } => *rect = *rect + delta,
+            | Shape::Pixelate { rect }
+            | Shape::Redact { rect }
+            | Shape::Spotlight { rect } => *rect = *rect + delta,
             Shape::Freehand { points } => points.iter_mut().for_each(|point| *point += delta),
             Shape::Text { origin, .. } => *origin += delta,
             Shape::Counter { center, .. } => *center += delta,

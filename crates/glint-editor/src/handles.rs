@@ -44,7 +44,9 @@ impl Annotation {
             Shape::Rect { rect }
             | Shape::Ellipse { rect }
             | Shape::Marker { rect }
-            | Shape::Pixelate { rect } => BOX_HANDLES
+            | Shape::Pixelate { rect }
+            | Shape::Redact { rect }
+            | Shape::Spotlight { rect } => BOX_HANDLES
                 .iter()
                 .map(|&(x, y)| (Handle::Box { x, y }, box_point(*rect, x, y)))
                 .collect(),
@@ -107,7 +109,9 @@ pub fn reshape(
             Shape::Rect { rect }
             | Shape::Ellipse { rect }
             | Shape::Marker { rect }
-            | Shape::Pixelate { rect },
+            | Shape::Pixelate { rect }
+            | Shape::Redact { rect }
+            | Shape::Spotlight { rect },
             Handle::Box { x, y },
         ) => *rect = drag_box(*rect, x, y, point, constrain),
         _ => {}

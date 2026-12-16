@@ -739,6 +739,9 @@ impl EditorWindow {
 
     fn activate(&mut self, gpu: &Gpu, renderer: &mut ChromeRenderer, control: Control) {
         match control {
+            Control::Tool(Tool::Pixelate) if self.editor.tool() == Tool::Pixelate => {
+                self.editor.toggle_redact_style();
+            }
             Control::Tool(tool) => self.editor.set_tool(tool),
             Control::Color(index) => self.editor.set_color(index),
             Control::Weight(index) => self.editor.set_weight(index),
@@ -786,7 +789,7 @@ impl EditorWindow {
                 } else if typing {
                     self.editor.finish_text();
                 } else if self.editor.selected().is_some() {
-                    self.editor.set_tool(self.editor.tool());
+                    self.editor.deselect();
                 } else {
                     self.request_close();
                 }
@@ -811,7 +814,11 @@ impl EditorWindow {
             }
             (false, false) => {
                 if let Some(tool) = tool_for_key(key) {
-                    self.editor.set_tool(tool);
+                    if tool == Tool::Pixelate && self.editor.tool() == Tool::Pixelate {
+                        self.editor.toggle_redact_style();
+                    } else {
+                        self.editor.set_tool(tool);
+                    }
                 } else if let Some(index) = color_for_key(key) {
                     self.editor.set_color(index);
                 }
@@ -1044,6 +1051,7 @@ impl EditorWindow {
                 can_redo: self.editor.can_redo(),
                 beautified: self.editor.document().contents.beautify.is_some(),
                 styling: self.styling,
+                solid_redact: self.editor.solid_redact(),
                 hovered: self.hovered,
             },
         );
@@ -1175,6 +1183,7 @@ fn tool_for_key(key: u16) -> Option<Tool> {
         b'T' => Tool::Text,
         b'N' => Tool::Counter,
         b'B' => Tool::Pixelate,
+        b'S' => Tool::Spotlight,
         b'C' => Tool::Crop,
         _ => return None,
     };
@@ -1280,7 +1289,7 @@ mod tests {
         assert_eq!(tool_for_key(u16::from(b'B')), Some(Tool::Pixelate));
         assert_eq!(tool_for_key(u16::from(b'Q')), None);
         assert_eq!(tool_for_key(0x1_00), None);
-        let mut keys: Vec<Tool> = b"VAREL HPTNBC"
+        let mut keys: Vec<Tool> = b"VAREL HPTNBSC"
             .iter()
             .filter_map(|&k| tool_for_key(u16::from(k)))
             .collect();

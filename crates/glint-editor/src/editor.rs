@@ -21,12 +21,13 @@ pub enum Tool {
     Text,
     Counter,
     Pixelate,
+    Spotlight,
     Crop,
 }
 
 impl Tool {
     /// Every tool, in toolbar order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Select,
         Self::Arrow,
         Self::Rect,
@@ -37,6 +38,7 @@ impl Tool {
         Self::Text,
         Self::Counter,
         Self::Pixelate,
+        Self::Spotlight,
         Self::Crop,
     ];
 }
@@ -89,6 +91,8 @@ pub struct Editor {
     color: usize,
     weight: usize,
     selected: Option<AnnotationId>,
+    /// The hide tool covers with a solid fill instead of a mosaic.
+    solid_redact: bool,
     gesture: Option<Gesture>,
     typing: Option<Typing>,
     /// Slack for hitting annotations, in image pixels; follows the zoom.
@@ -105,6 +109,7 @@ impl Editor {
             color: 0,
             weight: 1,
             selected: None,
+            solid_redact: false,
             gesture: None,
             typing: None,
             tolerance: 4.0,
@@ -158,6 +163,30 @@ impl Editor {
         Style {
             color: PALETTE[self.color],
             width: WEIGHTS[self.weight] * self.document.scale,
+        }
+    }
+
+    /// Whether the hide tool covers with a solid fill rather than a mosaic.
+    #[must_use]
+    pub fn solid_redact(&self) -> bool {
+        self.solid_redact
+    }
+
+    /// Switches the hide tool between a mosaic and a solid fill.
+    pub fn toggle_redact_style(&mut self) {
+        self.solid_redact = !self.solid_redact;
+    }
+
+    /// Clears the selection and ends typing, keeping the tool.
+    pub fn deselect(&mut self) {
+        self.set_tool(self.tool);
+    }
+
+    /// The shape a drag from `start` to `end` draws with the current tool.
+    fn drawn_shape(&self, start: Point, end: Point, modifiers: Modifiers) -> Shape {
+        match shape_from(self.tool, start, end, modifiers) {
+            Shape::Pixelate { rect } if self.solid_redact => Shape::Redact { rect },
+            shape => shape,
         }
     }
 
@@ -258,10 +287,9 @@ impl Editor {
                     before,
                 });
             }
-            tool => {
-                let id = self
-                    .document
-                    .add(shape_from(tool, point, point, modifiers), self.style());
+            _ => {
+                let shape = self.drawn_shape(point, point, modifiers);
+                let id = self.document.add(shape, self.style());
                 self.gesture = Some(Gesture::Draw {
                     id,
                     start: point,
@@ -272,11 +300,14 @@ impl Editor {
     }
 
     pub fn pointer_move(&mut self, point: Point, modifiers: Modifiers) {
-        let tool = self.tool;
         let clamped = self.clamp(point);
+        let redrawn = match &self.gesture {
+            Some(Gesture::Draw { start, .. }) => Some(self.drawn_shape(*start, point, modifiers)),
+            _ => None,
+        };
         match &mut self.gesture {
-            Some(Gesture::Draw { id, start, .. }) => {
-                let (id, start) = (*id, *start);
+            Some(Gesture::Draw { id, .. }) => {
+                let id = *id;
                 let Some(annotation) = self.document.get_mut(id) else {
                     return;
                 };
@@ -287,8 +318,8 @@ impl Editor {
                     {
                         points.push(point);
                     }
-                } else {
-                    annotation.shape = shape_from(tool, start, point, modifiers);
+                } else if let Some(shape) = redrawn {
+                    annotation.shape = shape;
                 }
             }
             Some(Gesture::Move {
@@ -492,6 +523,7 @@ fn shape_from(tool: Tool, start: Point, end: Point, modifiers: Modifiers) -> Sha
         Tool::Ellipse => Shape::Ellipse { rect },
         Tool::Marker => Shape::Marker { rect },
         Tool::Pixelate => Shape::Pixelate { rect },
+        Tool::Spotlight => Shape::Spotlight { rect },
         Tool::Freehand => Shape::Freehand {
             points: vec![start],
         },
@@ -579,6 +611,7 @@ mod tests {
             ),
             (Tool::Marker, |s| matches!(s, Shape::Marker { .. })),
             (Tool::Pixelate, |s| matches!(s, Shape::Pixelate { .. })),
+            (Tool::Spotlight, |s| matches!(s, Shape::Spotlight { .. })),
             (Tool::Rect, |s| matches!(s, Shape::Rect { .. })),
         ] {
             let mut editor = editor();
@@ -673,6 +706,25 @@ mod tests {
         editor.undo();
         assert_eq!(editor.document().contents.beautify, None);
         assert!(!editor.can_undo(), "the repeated setting added no step");
+    }
+
+    #[test]
+    fn the_hide_tool_switches_between_mosaic_and_solid_fill() {
+        let mut editor = editor();
+        editor.set_tool(Tool::Pixelate);
+        drag(&mut editor, (10.0, 10.0), (60.0, 40.0), PLAIN);
+        editor.toggle_redact_style();
+        assert!(editor.solid_redact());
+        drag(&mut editor, (100.0, 10.0), (160.0, 40.0), PLAIN);
+        assert!(matches!(shapes(&editor)[0], Shape::Pixelate { .. }));
+        assert_eq!(
+            shapes(&editor)[1],
+            Shape::Redact {
+                rect: Rect::new(100.0, 10.0, 160.0, 40.0)
+            }
+        );
+        editor.deselect();
+        assert_eq!((editor.selected(), editor.tool()), (None, Tool::Pixelate));
     }
 
     #[test]
@@ -825,6 +877,6 @@ mod tests {
         assert_eq!(editor.style().width, WEIGHTS[2] * 1.5);
         assert_eq!(editor.tool(), Tool::Arrow);
         assert!(!editor.can_redo());
-        assert_eq!(Tool::ALL.len(), 11);
+        assert_eq!(Tool::ALL.len(), 12);
     }
 }

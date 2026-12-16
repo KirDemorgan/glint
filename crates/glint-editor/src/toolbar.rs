@@ -54,6 +54,8 @@ pub struct ToolbarState {
     pub beautified: bool,
     /// The presentation panel is open.
     pub styling: bool,
+    /// The hide tool covers with a solid fill.
+    pub solid_redact: bool,
     pub hovered: Option<Control>,
 }
 
@@ -256,6 +258,13 @@ fn draw_control(
     };
     let center = rect.center();
     match control {
+        Control::Tool(Tool::Pixelate) if state.solid_redact => {
+            let block = RoundedRect::from_rect(
+                Rect::from_center_size(center, (16.0 * s, 12.0 * s)),
+                2.5 * s,
+            );
+            scene.fill(Fill::NonZero, Affine::IDENTITY, ink, None, &block);
+        }
         Control::Tool(tool) => draw_tool_icon(scene, text, tool, center, s, ink),
         Control::Color(index) => {
             let dot = Circle::new(center, 9.0 * s);
@@ -435,6 +444,19 @@ fn draw_tool_icon(
             };
             text.line(label, style, s).draw_centered(scene, center, ink);
         }
+        Tool::Spotlight => {
+            let outer = Rect::from_center_size(center, (18.0 * s, 16.0 * s));
+            scene.fill(
+                Fill::NonZero,
+                Affine::IDENTITY,
+                ink.multiply_alpha(0.35),
+                None,
+                &RoundedRect::from_rect(outer, 3.0 * s),
+            );
+            let hole = Circle::new(center, 4.5 * s);
+            scene.fill(Fill::NonZero, Affine::IDENTITY, PLATE, None, &hole);
+            scene.stroke(&pen, Affine::IDENTITY, ink, None, &hole);
+        }
         Tool::Pixelate => {
             for row in 0..3 {
                 for column in 0..3 {
@@ -509,7 +531,7 @@ mod tests {
         assert!((toolbar.actions.center().x - 800.0).abs() <= 1.0);
         assert_eq!(toolbar.tools.y0, 12.0);
         assert_eq!(toolbar.actions.y1, 1000.0 - 12.0);
-        assert_eq!(toolbar.controls.len(), 11 + 8 + 3 + 1 + 4);
+        assert_eq!(toolbar.controls.len(), Tool::ALL.len() + 8 + 3 + 1 + 4);
         assert_eq!(toolbar.dividers.len(), 4);
         for (control, rect) in &toolbar.controls {
             let bar = if matches!(control, Control::Tool(_)) {

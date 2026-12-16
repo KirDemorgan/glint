@@ -72,6 +72,10 @@ fn main() {
     editor.type_text("Привет, Glint!");
     editor.finish_text();
 
+    drag(&mut editor, Tool::Spotlight, (0.3, 0.25), (0.7, 0.75));
+    editor.set_tool(Tool::Pixelate);
+    editor.toggle_redact_style();
+    drag(&mut editor, Tool::Pixelate, (0.05, 0.92), (0.25, 0.97));
     editor.set_beautify(Some(glint_editor::Beautify {
         backdrop: 3,
         ..glint_editor::Beautify::default()

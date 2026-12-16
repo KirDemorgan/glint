@@ -217,3 +217,44 @@ fn beautify_puts_the_capture_on_a_padded_gradient_with_round_corners() {
         "a shadow under it: {below:?} vs {beside:?}"
     );
 }
+
+#[test]
+fn redaction_covers_solidly_and_spotlights_dim_everything_else() {
+    let source = gradient(300, 200);
+    let mut editor = Editor::new(Document::new(300, 200, 1.0));
+    editor.set_tool(Tool::Pixelate);
+    editor.toggle_redact_style();
+    drag(&mut editor, Tool::Pixelate, (10.0, 10.0), (60.0, 40.0));
+    drag(&mut editor, Tool::Spotlight, (100.0, 50.0), (200.0, 150.0));
+    drag(&mut editor, Tool::Spotlight, (180.0, 130.0), (260.0, 190.0));
+    drag(&mut editor, Tool::Line, (240.0, 20.0), (290.0, 20.0));
+
+    let gpu = Gpu::new().expect("a DX12 adapter is available");
+    let mut renderer = ChromeRenderer::new(&gpu).unwrap();
+    let mut painter = Painter::new(source.clone());
+    let image = painter
+        .export(&gpu, &mut renderer, editor.document())
+        .unwrap();
+
+    let covered = pixel(&image, 35, 25);
+    assert!(
+        covered[..3].iter().all(|&c| c < 30),
+        "solid cover: {covered:?}"
+    );
+    assert_eq!(
+        pixel(&image, 150, 100),
+        pixel(&source, 150, 100),
+        "inside a spotlight"
+    );
+    assert_eq!(
+        pixel(&image, 190, 140),
+        pixel(&source, 190, 140),
+        "where two overlap"
+    );
+    let outside = pixel(&image, 280, 60);
+    let original = pixel(&source, 280, 60);
+    assert!(
+        outside[1] < original[1] / 2 + 10,
+        "dimmed: {outside:?} from {original:?}"
+    );
+}
