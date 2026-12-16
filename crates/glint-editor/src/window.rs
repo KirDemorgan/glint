@@ -497,6 +497,7 @@ impl EditorWindow {
         for input in take_inputs(self.hwnd) {
             self.handle(gpu, renderer, input);
             if self.closing {
+                self.painter.release(renderer);
                 return Some(EditorEvent::Closed);
             }
         }
@@ -712,6 +713,14 @@ impl EditorWindow {
     }
 
     fn wheel(&mut self, at: Point, delta: f64, horizontal: bool, ctrl: bool, shift: bool) {
+        if !ctrl && !horizontal && !self.toolbar.covers(at) {
+            let image = self.view().to_image(at);
+            if let Some(zoom) = self.editor.zoom_lens_at(image, delta) {
+                self.show_toast(format!("\u{d7}{zoom}"));
+                self.dirty = true;
+                return;
+            }
+        }
         let (shown, canvas) = (self.shown_area(), self.toolbar.canvas);
         if ctrl && !horizontal {
             self.camera
@@ -964,6 +973,9 @@ impl EditorWindow {
         if width == 0 || height == 0 {
             return Ok(());
         }
+        if let Err(error) = self.painter.prepare(gpu, renderer, self.editor.document()) {
+            tracing::error!(%error, "glass drops could not be rendered");
+        }
         let scene = self.compose();
         let view = self.layer_view(gpu);
         renderer.render_to_view(gpu, &scene, &view, width, height)?;
@@ -1189,6 +1201,7 @@ fn tool_for_key(key: u16) -> Option<Tool> {
         b'N' => Tool::Counter,
         b'B' => Tool::Pixelate,
         b'S' => Tool::Spotlight,
+        b'M' => Tool::Lens,
         b'C' => Tool::Crop,
         _ => return None,
     };
@@ -1294,7 +1307,7 @@ mod tests {
         assert_eq!(tool_for_key(u16::from(b'B')), Some(Tool::Pixelate));
         assert_eq!(tool_for_key(u16::from(b'Q')), None);
         assert_eq!(tool_for_key(0x1_00), None);
-        let mut keys: Vec<Tool> = b"VAREL HPTNBSC"
+        let mut keys: Vec<Tool> = b"VAREL HPTNBSMC"
             .iter()
             .filter_map(|&k| tool_for_key(u16::from(k)))
             .collect();

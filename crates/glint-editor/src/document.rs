@@ -34,6 +34,15 @@ const COUNTER_RADIUS_PER_WEIGHT: f64 = 3.2;
 const AVERAGE_ADVANCE: f64 = 0.56;
 const LINE_HEIGHT: f64 = 1.3;
 
+/// Magnifications a glass drop steps through, and the one it starts at.
+pub const LENS_ZOOM_RANGE: std::ops::RangeInclusive<f64> = 1.5..=4.0;
+pub const LENS_ZOOM_STEP: f64 = 0.5;
+pub const LENS_ZOOM: f64 = 2.0;
+/// Radius of a drop placed with a click, in logical pixels.
+pub const LENS_RADIUS: f64 = 56.0;
+/// Smallest and largest drop radius, in image pixels.
+pub const LENS_RADIUS_RANGE: std::ops::RangeInclusive<f64> = 8.0..=1200.0;
+
 /// Identifies an annotation for as long as the document lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AnnotationId(pub u64);
@@ -92,6 +101,12 @@ pub enum Shape {
     Spotlight {
         rect: Rect,
     },
+    /// A drop of liquid glass magnifying what lies under it `zoom` times.
+    Lens {
+        center: Point,
+        radius: f64,
+        zoom: f64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -143,6 +158,9 @@ impl Annotation {
                 let radius = self.counter_radius();
                 Rect::from_center_size(*center, (radius * 2.0, radius * 2.0))
             }
+            Shape::Lens { center, radius, .. } => {
+                Rect::from_center_size(*center, (radius * 2.0, radius * 2.0))
+            }
         }
     }
 
@@ -176,6 +194,7 @@ impl Annotation {
             Shape::Counter { center, .. } => {
                 center.distance(point) <= self.counter_radius() + tolerance
             }
+            Shape::Lens { center, radius, .. } => center.distance(point) <= radius + tolerance,
         }
     }
 
@@ -201,9 +220,22 @@ impl Annotation {
             | Shape::Spotlight { rect } => *rect = *rect + delta,
             Shape::Freehand { points } => points.iter_mut().for_each(|point| *point += delta),
             Shape::Text { origin, .. } => *origin += delta,
-            Shape::Counter { center, .. } => *center += delta,
+            Shape::Counter { center, .. } | Shape::Lens { center, .. } => *center += delta,
         }
     }
+}
+
+/// `zoom` one wheel step in the direction of `notches`, kept within [`LENS_ZOOM_RANGE`].
+#[must_use]
+pub fn step_lens_zoom(zoom: f64, notches: f64) -> f64 {
+    let stepped = if notches > 0.0 {
+        zoom + LENS_ZOOM_STEP
+    } else if notches < 0.0 {
+        zoom - LENS_ZOOM_STEP
+    } else {
+        zoom
+    };
+    stepped.clamp(*LENS_ZOOM_RANGE.start(), *LENS_ZOOM_RANGE.end())
 }
 
 /// The arrow's shaft: a quadratic curve that is straight when there is no bend.

@@ -1,6 +1,8 @@
 use vello::kurbo::{Point, Rect, Vec2};
 
-use crate::document::{PALETTE, WEIGHTS};
+use crate::document::{
+    LENS_RADIUS, LENS_RADIUS_RANGE, LENS_ZOOM, PALETTE, WEIGHTS, step_lens_zoom,
+};
 use crate::handles::{Handle, reshape, snap_angle, square};
 use crate::{AnnotationId, Beautify, Contents, Document, History, Shape, Style};
 
@@ -22,12 +24,13 @@ pub enum Tool {
     Counter,
     Pixelate,
     Spotlight,
+    Lens,
     Crop,
 }
 
 impl Tool {
     /// Every tool, in toolbar order.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Select,
         Self::Arrow,
         Self::Rect,
@@ -39,6 +42,7 @@ impl Tool {
         Self::Counter,
         Self::Pixelate,
         Self::Spotlight,
+        Self::Lens,
         Self::Crop,
     ];
 }
@@ -95,6 +99,11 @@ pub struct Editor {
     solid_redact: bool,
     gesture: Option<Gesture>,
     typing: Option<Typing>,
+    /// Magnification new glass drops start at: the one last picked with the wheel.
+    lens_zoom: f64,
+    /// The drop the wheel last changed and the contents it left; further turns over the same
+    /// drop with nothing edited in between join the same undo step.
+    wheel_lens: Option<(AnnotationId, Contents)>,
     /// Slack for hitting annotations, in image pixels; follows the zoom.
     pub tolerance: f64,
 }
@@ -112,6 +121,8 @@ impl Editor {
             solid_redact: false,
             gesture: None,
             typing: None,
+            lens_zoom: LENS_ZOOM,
+            wheel_lens: None,
             tolerance: 4.0,
         }
     }
@@ -186,6 +197,11 @@ impl Editor {
     fn drawn_shape(&self, start: Point, end: Point, modifiers: Modifiers) -> Shape {
         match shape_from(self.tool, start, end, modifiers) {
             Shape::Pixelate { rect } if self.solid_redact => Shape::Redact { rect },
+            Shape::Lens { center, radius, .. } => Shape::Lens {
+                center,
+                radius,
+                zoom: self.lens_zoom,
+            },
             shape => shape,
         }
     }
@@ -356,6 +372,7 @@ impl Editor {
         self.pointer_move(point, modifiers);
         match self.gesture.take() {
             Some(Gesture::Draw { id, before, .. }) => {
+                self.settle_lens(id);
                 let keep = self.document.get(id).is_some_and(|annotation| {
                     let bounds = annotation.bounds();
                     let freehand =
@@ -392,6 +409,18 @@ impl Editor {
         }
     }
 
+    /// A click with the glass tool places a drop of the usual size; a drag sets its radius.
+    fn settle_lens(&mut self, id: AnnotationId) {
+        let usual = LENS_RADIUS * self.document.scale;
+        if let Some(Shape::Lens { radius, .. }) = self.document.get_mut(id).map(|a| &mut a.shape) {
+            *radius = if *radius < MIN_SHAPE {
+                usual
+            } else {
+                radius.clamp(*LENS_RADIUS_RANGE.start(), *LENS_RADIUS_RANGE.end())
+            };
+        }
+    }
+
     fn start_text(&mut self, point: Point, before: Contents) {
         let existing = self.document.hit(point, self.tolerance).filter(|id| {
             matches!(
@@ -411,6 +440,38 @@ impl Editor {
             )
         });
         self.typing = Some(Typing { id, before });
+    }
+
+    /// Steps the magnification of the topmost glass drop under `point` by one wheel notch in
+    /// the direction of `notches`, and returns the new magnification. New drops start at it.
+    pub fn zoom_lens_at(&mut self, point: Point, notches: f64) -> Option<f64> {
+        let id = self
+            .document
+            .contents
+            .annotations
+            .iter()
+            .rev()
+            .find(|a| matches!(a.shape, Shape::Lens { .. }) && a.hit(point, 0.0))?
+            .id;
+        let before = self.document.contents.clone();
+        let Some(Shape::Lens { zoom, .. }) = self.document.get_mut(id).map(|a| &mut a.shape) else {
+            return None;
+        };
+        let stepped = step_lens_zoom(*zoom, notches);
+        if (stepped - *zoom).abs() < f64::EPSILON {
+            return Some(stepped);
+        }
+        *zoom = stepped;
+        self.lens_zoom = stepped;
+        let continues = self
+            .wheel_lens
+            .as_ref()
+            .is_some_and(|(last, after)| *last == id && *after == before);
+        if !continues {
+            self.history.record(before);
+        }
+        self.wheel_lens = Some((id, self.document.contents.clone()));
+        Some(stepped)
     }
 
     /// Adds typed characters to the text being edited.
@@ -527,6 +588,11 @@ fn shape_from(tool: Tool, start: Point, end: Point, modifiers: Modifiers) -> Sha
         Tool::Freehand => Shape::Freehand {
             points: vec![start],
         },
+        Tool::Lens => Shape::Lens {
+            center: start,
+            radius: start.distance(end).min(*LENS_RADIUS_RANGE.end()),
+            zoom: LENS_ZOOM,
+        },
         Tool::Rect | Tool::Select | Tool::Text | Tool::Counter | Tool::Crop => Shape::Rect { rect },
     }
 }
@@ -534,6 +600,7 @@ fn shape_from(tool: Tool, start: Point, end: Point, modifiers: Modifiers) -> Sha
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::LENS_ZOOM_RANGE;
 
     const PLAIN: Modifiers = Modifiers { shift: false };
     const SHIFT: Modifiers = Modifiers { shift: true };
@@ -872,6 +939,94 @@ mod tests {
         assert_eq!(editor.document().contents.crop, None);
     }
 
+    fn lens(editor: &Editor, index: usize) -> (Point, f64, f64) {
+        match shapes(editor)[index] {
+            Shape::Lens {
+                center,
+                radius,
+                zoom,
+            } => (center, radius, zoom),
+            ref other => panic!("a glass drop, not {other:?}"),
+        }
+    }
+
+    #[test]
+    fn dragging_out_from_a_detail_sizes_a_glass_drop_over_it() {
+        let mut editor = editor();
+        editor.set_tool(Tool::Lens);
+        drag(&mut editor, (100.0, 100.0), (130.0, 140.0), SHIFT);
+        assert_eq!(lens(&editor, 0), (Point::new(100.0, 100.0), 50.0, 2.0));
+        assert!(editor.selected().is_some());
+        editor.undo();
+        assert_eq!(shapes(&editor), []);
+    }
+
+    #[test]
+    fn a_click_places_a_drop_of_the_usual_size_and_tiny_drags_grow_to_the_minimum() {
+        let mut editor = Editor::new(Document::new(800, 600, 1.5));
+        editor.set_tool(Tool::Lens);
+        drag(&mut editor, (200.0, 200.0), (201.0, 200.0), PLAIN);
+        assert_eq!(lens(&editor, 0).1, LENS_RADIUS * 1.5);
+        drag(&mut editor, (500.0, 400.0), (505.0, 400.0), PLAIN);
+        assert_eq!(lens(&editor, 1).1, *LENS_RADIUS_RANGE.start());
+        drag(&mut editor, (0.0, 0.0), (5000.0, 0.0), PLAIN);
+        assert_eq!(lens(&editor, 2).1, *LENS_RADIUS_RANGE.end());
+    }
+
+    #[test]
+    fn a_drop_moves_resizes_from_its_edge_and_keeps_its_zoom() {
+        let mut editor = editor();
+        editor.set_tool(Tool::Lens);
+        drag(&mut editor, (100.0, 100.0), (140.0, 100.0), PLAIN);
+        assert_eq!(
+            editor.handle_at(Point::new(100.0, 60.0)),
+            Some(Handle::Box { x: 0, y: -1 })
+        );
+        drag(&mut editor, (140.0, 100.0), (160.0, 100.0), PLAIN);
+        assert_eq!(lens(&editor, 0), (Point::new(100.0, 100.0), 60.0, 2.0));
+        editor.set_tool(Tool::Select);
+        drag(&mut editor, (110.0, 110.0), (150.0, 90.0), PLAIN);
+        assert_eq!(lens(&editor, 0), (Point::new(140.0, 80.0), 60.0, 2.0));
+        editor.undo();
+        assert_eq!(lens(&editor, 0).0, Point::new(100.0, 100.0));
+    }
+
+    #[test]
+    fn the_wheel_over_a_drop_steps_its_zoom_as_one_undo_step() {
+        let mut editor = editor();
+        assert_eq!(editor.zoom_lens_at(Point::new(50.0, 50.0), 1.0), None);
+        editor.set_tool(Tool::Lens);
+        drag(&mut editor, (100.0, 100.0), (150.0, 100.0), PLAIN);
+        drag(&mut editor, (300.0, 200.0), (330.0, 200.0), PLAIN);
+        let below = Point::new(60.0, 100.0);
+        assert_eq!(editor.zoom_lens_at(below, 1.0), Some(2.5));
+        assert_eq!(editor.zoom_lens_at(below, 3.0), Some(3.0));
+        assert_eq!(editor.zoom_lens_at(below, 0.0), Some(3.0));
+        assert_eq!(lens(&editor, 0).2, 3.0);
+        assert_eq!(lens(&editor, 1).2, 2.0, "only the drop under the pointer");
+        editor.undo();
+        assert_eq!(lens(&editor, 0).2, 2.0, "every turn undone at once");
+        editor.redo();
+
+        for _ in 0..10 {
+            editor.zoom_lens_at(Point::new(300.0, 200.0), -1.0);
+        }
+        assert_eq!(lens(&editor, 1).2, *LENS_ZOOM_RANGE.start());
+        editor.set_tool(Tool::Select);
+        drag(&mut editor, (300.0, 200.0), (301.0, 200.0), PLAIN);
+        editor.zoom_lens_at(Point::new(301.0, 200.0), 1.0);
+        editor.undo();
+        assert_eq!(
+            lens(&editor, 1).2,
+            *LENS_ZOOM_RANGE.start(),
+            "a new step after an edit"
+        );
+
+        editor.set_tool(Tool::Lens);
+        drag(&mut editor, (50.0, 250.0), (70.0, 250.0), PLAIN);
+        assert_eq!(lens(&editor, 2).2, 2.0, "new drops start at the last zoom");
+    }
+
     #[test]
     fn style_follows_the_capture_scale_and_clamps_choices() {
         let mut editor = Editor::new(Document::new(10, 10, 1.5));
@@ -882,6 +1037,6 @@ mod tests {
         assert_eq!(editor.style().width, WEIGHTS[2] * 1.5);
         assert_eq!(editor.tool(), Tool::Arrow);
         assert!(!editor.can_redo());
-        assert_eq!(Tool::ALL.len(), 12);
+        assert_eq!(Tool::ALL.len(), 13);
     }
 }

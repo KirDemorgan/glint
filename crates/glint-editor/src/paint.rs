@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
 use glint_capture::Frame;
-use glint_render::{ChromeRenderer, FontWeight, Gpu, Line as TextLine, TextStyle, Typesetter};
+use glint_render::{
+    ChromeRenderer, FontWeight, GlassLens, Gpu, LensLayer, Line as TextLine, TextStyle, Typesetter,
+};
 use vello::Scene;
 use vello::kurbo::{
     Affine, BezPath, Cap, Circle, Ellipse, Join, Line, ParamCurve, ParamCurveArclen, Point,
@@ -43,6 +45,16 @@ pub struct Painter {
     image: ImageData,
     text: Typesetter,
     mosaics: HashMap<[u64; 4], ImageData>,
+    lenses: HashMap<AnnotationId, Glass>,
+}
+
+/// A glass drop as last rendered, with everything that went into it.
+#[derive(Debug)]
+struct Glass {
+    lens: Annotation,
+    below: Vec<Annotation>,
+    spotlights: Vec<Rect>,
+    layer: LensLayer,
 }
 
 impl Painter {
@@ -60,6 +72,7 @@ impl Painter {
             image,
             text: Typesetter::new(),
             mosaics: HashMap::new(),
+            lenses: HashMap::new(),
         }
     }
 
@@ -92,15 +105,9 @@ impl Painter {
             view,
             &RoundedRect::from_rect(visible, radius),
         );
-        if !document.bounds().contains_rect(visible) {
-            scene.fill(Fill::NonZero, view, BLANK, None, &visible);
-        }
-        scene.draw_image(&ImageBrush::new(self.image.clone()), view);
-        paint_spotlights(scene, document, visible, view);
         let mut used = Vec::new();
-        for annotation in &document.contents.annotations {
-            self.paint_annotation(scene, document, annotation, view, &mut used);
-        }
+        let all = document.contents.annotations.len();
+        self.paint_content(scene, document, visible, all, view, &mut used);
         self.mosaics.retain(|key, _| used.contains(key));
         scene.pop_layer();
 
@@ -126,6 +133,97 @@ impl Painter {
                 None,
                 &Line::new((x, origin.y), (x, origin.y + height)),
             );
+        }
+    }
+
+    /// The capture over `area`, blank where the image ends, with the spotlights and the first
+    /// `upto` annotations.
+    fn paint_content(
+        &mut self,
+        scene: &mut Scene,
+        document: &Document,
+        area: Rect,
+        upto: usize,
+        view: Affine,
+        used: &mut Vec<[u64; 4]>,
+    ) {
+        if !document.bounds().contains_rect(area) {
+            scene.fill(Fill::NonZero, view, BLANK, None, &area);
+        }
+        scene.draw_image(&ImageBrush::new(self.image.clone()), view);
+        paint_spotlights(scene, document, area, view);
+        for annotation in &document.contents.annotations[..upto] {
+            self.paint_annotation(scene, document, annotation, view, used);
+        }
+    }
+
+    /// Renders the glass drops that changed since the last frame, and frees those that are
+    /// gone. Drops are drawn from what lies under them, so call it before [`Self::paint`].
+    pub fn prepare(
+        &mut self,
+        gpu: &Gpu,
+        renderer: &mut ChromeRenderer,
+        document: &Document,
+    ) -> glint_render::Result<()> {
+        let gone: Vec<AnnotationId> = self
+            .lenses
+            .keys()
+            .filter(|id| {
+                document
+                    .get(**id)
+                    .and_then(|a| glass_lens(a, 1.0))
+                    .is_none()
+            })
+            .copied()
+            .collect();
+        for id in gone {
+            if let Some(glass) = self.lenses.remove(&id) {
+                renderer.release_lens(glass.layer);
+            }
+        }
+        let annotations = &document.contents.annotations;
+        let spotlights = spotlight_rects(document);
+        for (index, annotation) in annotations.iter().enumerate() {
+            let Some(lens) = glass_lens(annotation, document.scale) else {
+                continue;
+            };
+            let below = &annotations[..index];
+            let current = self.lenses.get(&annotation.id).is_some_and(|glass| {
+                glass.lens == *annotation && glass.below == below && glass.spotlights == spotlights
+            });
+            if current {
+                continue;
+            }
+            let mut under = Scene::new();
+            let mut used = Vec::new();
+            let area = document.crop_reach();
+            self.paint_content(
+                &mut under,
+                document,
+                area,
+                index,
+                Affine::IDENTITY,
+                &mut used,
+            );
+            let previous = self.lenses.remove(&annotation.id).map(|glass| glass.layer);
+            let layer = renderer.render_lens(gpu, previous, &lens, &under)?;
+            self.lenses.insert(
+                annotation.id,
+                Glass {
+                    lens: annotation.clone(),
+                    below: below.to_vec(),
+                    spotlights: spotlights.clone(),
+                    layer,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// Frees the GPU side of every glass drop, before the painter goes away.
+    pub fn release(&mut self, renderer: &mut ChromeRenderer) {
+        for (_, glass) in self.lenses.drain() {
+            renderer.release_lens(glass.layer);
         }
     }
 
@@ -209,6 +307,14 @@ impl Painter {
                 scene.fill(Fill::NonZero, view, REDACT, None, &shape);
             }
             Shape::Spotlight { .. } => {}
+            Shape::Lens { .. } => {
+                if let Some(lens) = glass_lens(annotation, document.scale)
+                    && let Some(glass) = self.lenses.get(&annotation.id)
+                    && glass.lens == *annotation
+                {
+                    lens.draw(scene, view, &glass.layer);
+                }
+            }
             Shape::Pixelate { rect } => {
                 let block = (PIXELATE_BLOCK * document.scale).round().max(2.0);
                 let key = rect_key(*rect);
@@ -282,6 +388,7 @@ impl Painter {
         renderer: &mut ChromeRenderer,
         document: &Document,
     ) -> glint_render::Result<Frame> {
+        self.prepare(gpu, renderer, document)?;
         let visible = document.canvas();
         let left = visible.x0.round();
         let top = visible.y0.round();
@@ -320,15 +427,7 @@ impl Painter {
 /// Dims the capture outside every spotlight at once, so overlapping spotlights stay clear.
 /// Annotations are drawn afterwards and stay bright, since they often point into the light.
 fn paint_spotlights(scene: &mut Scene, document: &Document, visible: Rect, view: Affine) {
-    let spots: Vec<Rect> = document
-        .contents
-        .annotations
-        .iter()
-        .filter_map(|annotation| match annotation.shape {
-            Shape::Spotlight { rect } => Some(rect),
-            _ => None,
-        })
-        .collect();
+    let spots = spotlight_rects(document);
     if spots.is_empty() {
         return;
     }
@@ -348,6 +447,35 @@ fn paint_spotlights(scene: &mut Scene, document: &Document, visible: Rect, view:
         scene.pop_layer();
     }
     scene.pop_layer();
+}
+
+fn spotlight_rects(document: &Document) -> Vec<Rect> {
+    document
+        .contents
+        .annotations
+        .iter()
+        .filter_map(|annotation| match annotation.shape {
+            Shape::Spotlight { rect } => Some(rect),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The glass a drop annotation is rendered with.
+fn glass_lens(annotation: &Annotation, scale: f64) -> Option<GlassLens> {
+    match annotation.shape {
+        Shape::Lens {
+            center,
+            radius,
+            zoom,
+        } => Some(GlassLens {
+            center,
+            radius,
+            zoom,
+            scale,
+        }),
+        _ => None,
+    }
 }
 
 /// The gradient around the screenshot and the soft shadow under it.

@@ -19,6 +19,9 @@ pub enum Handle {
     },
 }
 
+/// A drop is resized from the four points of its edge facing straight out.
+const LENS_HANDLES: [(i8, i8); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
+
 const BOX_HANDLES: [(i8, i8); 8] = [
     (-1, -1),
     (0, -1),
@@ -49,6 +52,13 @@ impl Annotation {
             | Shape::Spotlight { rect } => BOX_HANDLES
                 .iter()
                 .map(|&(x, y)| (Handle::Box { x, y }, box_point(*rect, x, y)))
+                .collect(),
+            Shape::Lens { center, radius, .. } => LENS_HANDLES
+                .iter()
+                .map(|&(x, y)| {
+                    let at = *center + Vec2::new(f64::from(x), f64::from(y)) * *radius;
+                    (Handle::Box { x, y }, at)
+                })
                 .collect(),
             Shape::Freehand { .. } | Shape::Text { .. } | Shape::Counter { .. } => Vec::new(),
         }
@@ -114,6 +124,10 @@ pub fn reshape(
             | Shape::Spotlight { rect },
             Handle::Box { x, y },
         ) => *rect = drag_box(*rect, x, y, point, constrain),
+        (Shape::Lens { center, radius, .. }, Handle::Box { .. }) => {
+            let range = crate::document::LENS_RADIUS_RANGE;
+            *radius = center.distance(point).clamp(*range.start(), *range.end());
+        }
         _ => {}
     }
     shape

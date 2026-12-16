@@ -1,7 +1,9 @@
+use std::f64::consts::PI;
+
 use glint_render::{FontWeight, TextStyle, Typesetter};
 use vello::Scene;
 use vello::kurbo::{
-    Affine, BezPath, Cap, Circle, Join, Line, Point, Rect, RoundedRect, Stroke, Vec2,
+    Affine, Arc, BezPath, Cap, Circle, Join, Line, Point, Rect, RoundedRect, Stroke, Vec2,
 };
 use vello::peniko::{Color, Fill};
 
@@ -457,6 +459,7 @@ fn draw_tool_icon(
             scene.fill(Fill::NonZero, Affine::IDENTITY, PLATE, None, &hole);
             scene.stroke(&pen, Affine::IDENTITY, ink, None, &hole);
         }
+        Tool::Lens => draw_lens_icon(scene, center, s, ink, &pen),
         Tool::Pixelate => {
             for row in 0..3 {
                 for column in 0..3 {
@@ -478,6 +481,26 @@ fn draw_tool_icon(
             scene.stroke(&pen, Affine::IDENTITY, ink, None, &line_icon(tool, at));
         }
     }
+}
+
+fn draw_lens_icon(scene: &mut Scene, center: Point, s: f64, ink: Color, pen: &Stroke) {
+    let drop = Circle::new(center, 7.5 * s);
+    scene.fill(
+        Fill::NonZero,
+        Affine::IDENTITY,
+        ink.multiply_alpha(0.14),
+        None,
+        &drop,
+    );
+    scene.stroke(pen, Affine::IDENTITY, ink, None, &drop);
+    let glint = Arc::new(center, (4.2 * s, 4.2 * s), PI * 1.08, PI * 0.36, 0.0);
+    scene.stroke(
+        &Stroke::new(1.5 * s).with_caps(Cap::Round),
+        Affine::IDENTITY,
+        ink,
+        None,
+        &glint,
+    );
 }
 
 /// Outlines of the tools whose icons are a single stroked path.
