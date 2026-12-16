@@ -5,10 +5,12 @@
 
 mod display_config;
 mod geometry;
+mod language;
 mod monitor;
 mod window;
 
 pub use geometry::{Point, Rect, Size};
+pub use language::Language;
 pub use monitor::{Monitor, MonitorId, enumerate_monitors};
 pub use window::{WindowId, WindowInfo, WindowList, snapshot_windows};
 

@@ -15,7 +15,6 @@ use glint_render::{
     PanelsView,
 };
 use vello::kurbo;
-use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WaitMessage,
@@ -36,13 +35,9 @@ const PANEL_BLUR: f32 = 30.0;
 
 /// The panel strings in the user's Windows display language.
 fn panel_text() -> &'static PanelText {
-    const LANG_RUSSIAN: u16 = 0x19;
-    // SAFETY: reads a per-user setting; no arguments.
-    let language = unsafe { GetUserDefaultUILanguage() };
-    if language & 0x3ff == LANG_RUSSIAN {
-        &PanelText::RUSSIAN
-    } else {
-        &PanelText::ENGLISH
+    match glint_platform::Language::of_user_interface() {
+        glint_platform::Language::Russian => &PanelText::RUSSIAN,
+        glint_platform::Language::English => &PanelText::ENGLISH,
     }
 }
 
