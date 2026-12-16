@@ -57,6 +57,17 @@ impl Gpu {
         };
         // SAFETY: the caller guarantees the window outlives the surface.
         let surface = unsafe { self.instance.create_surface_unsafe(target) }?;
+        self.configure_surface(&surface, width, height)?;
+        Ok(surface)
+    }
+
+    /// Sizes a window surface to `width` × `height` physical pixels, as after a resize.
+    pub fn configure_surface(
+        &self,
+        surface: &wgpu::Surface<'_>,
+        width: u32,
+        height: u32,
+    ) -> Result<()> {
         let mut config = surface
             .get_default_config(&self.adapter, width, height)
             .ok_or(RenderError::UnsupportedSurface)?;
@@ -71,6 +82,6 @@ impl Gpu {
         config.present_mode = wgpu::PresentMode::AutoVsync;
         config.desired_maximum_frame_latency = 1;
         surface.configure(&self.device, &config);
-        Ok(surface)
+        Ok(())
     }
 }

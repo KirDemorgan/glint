@@ -74,3 +74,95 @@ fn export_keeps_the_capture_draws_annotations_pixelates_and_crops() {
     assert_eq!(pixel(&cropped, 50, 10), [red.b, red.g, red.r, 255]);
     assert_eq!(pixel(&cropped, 50, 40), pixel(&source, 70, 50));
 }
+
+#[test]
+fn every_annotation_lands_on_the_export_and_the_overlay_does_not() {
+    let source = gradient(320, 240);
+    let mut editor = Editor::new(Document::new(320, 240, 1.0));
+    drag(&mut editor, Tool::Arrow, (20.0, 200.0), (120.0, 200.0));
+    drag(&mut editor, Tool::Rect, (150.0, 20.0), (210.0, 80.0));
+    drag(&mut editor, Tool::Ellipse, (220.0, 20.0), (300.0, 80.0));
+    editor.set_color(2);
+    drag(&mut editor, Tool::Marker, (20.0, 100.0), (120.0, 130.0));
+    editor.set_color(0);
+    editor.set_tool(Tool::Freehand);
+    editor.pointer_down((150.0, 150.0).into(), Modifiers::default());
+    editor.pointer_move((180.0, 170.0).into(), Modifiers::default());
+    editor.pointer_up((200.0, 150.0).into(), Modifiers::default());
+    editor.set_tool(Tool::Counter);
+    editor.pointer_down((260.0, 180.0).into(), Modifiers::default());
+    editor.pointer_up((260.0, 180.0).into(), Modifiers::default());
+    editor.set_tool(Tool::Text);
+    editor.pointer_down((20.0, 40.0).into(), Modifiers::default());
+    editor.type_text("Glint");
+    editor.set_tool(Tool::Select);
+    editor.pointer_down((180.0, 50.0).into(), Modifiers::default());
+    editor.pointer_up((180.0, 50.0).into(), Modifiers::default());
+    assert!(editor.selected().is_some());
+
+    let gpu = Gpu::new().expect("a DX12 adapter is available");
+    let mut renderer = ChromeRenderer::new(&gpu).unwrap();
+    let mut painter = Painter::new(source.clone());
+    let image = painter
+        .export(&gpu, &mut renderer, editor.document())
+        .unwrap();
+
+    let red = PALETTE[0].to_rgba8();
+    let red = [red.b, red.g, red.r, 255];
+    assert_eq!(pixel(&image, 60, 200), red, "arrow shaft");
+    assert_eq!(pixel(&image, 150, 50), red, "rectangle edge");
+    assert_eq!(pixel(&image, 260, 20), red, "ellipse top");
+    assert_eq!(
+        pixel(&image, 250, 180),
+        red,
+        "counter badge beside its number"
+    );
+    assert_eq!(
+        pixel(&image, 260, 180)[..3],
+        [255, 255, 255],
+        "white number on red"
+    );
+    let marked = pixel(&image, 70, 115);
+    let plain = pixel(&source, 70, 115);
+    assert!(
+        marked[0] < plain[0] && marked[3] == 255,
+        "marker multiplies: {marked:?} over {plain:?}"
+    );
+    assert_eq!(
+        pixel(&image, 180, 50),
+        pixel(&source, 180, 50),
+        "no selection frame in the export"
+    );
+    let text_area: Vec<[u8; 4]> = (40..90).map(|x| pixel(&image, x, 40)).collect();
+    assert!(
+        text_area.iter().any(|p| *p != pixel(&source, 40, 40)),
+        "text is drawn"
+    );
+
+    let mut scene = vello::Scene::new();
+    painter.paint(
+        &mut scene,
+        editor.document(),
+        vello::kurbo::Affine::IDENTITY,
+        glint_editor::Overlay {
+            selected: editor.selected(),
+            typing: None,
+            pixel: 0.0,
+            whole_image: true,
+        },
+    );
+    let with_frame = renderer.render_rgba(&gpu, &scene, 320, 240).unwrap();
+    let accent_on_left_edge = (142..=145).any(|x| {
+        (14..86).any(|y| {
+            let at = ((y * 320 + x) * 4) as usize;
+            let [r, _, b, _] = with_frame[at..at + 4] else {
+                return false;
+            };
+            r < 60 && b > 200
+        })
+    });
+    assert!(
+        accent_on_left_edge,
+        "the dashed selection frame is drawn in accent blue"
+    );
+}

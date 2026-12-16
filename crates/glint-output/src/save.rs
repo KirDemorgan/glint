@@ -89,6 +89,20 @@ pub fn save_png(image: &Frame, folder: &Path, time: Timestamp) -> Result<PathBuf
     }
 }
 
+/// Replaces the file at `path` with `image` as a PNG. The new file is written beside it first,
+/// so an interrupted save never leaves a half-written screenshot.
+pub fn replace_png(image: &Frame, path: &Path) -> Result<()> {
+    let png = encode_png(image)?;
+    let mut staging = path.as_os_str().to_owned();
+    staging.push(".saving");
+    let staging = PathBuf::from(staging);
+    std::fs::write(&staging, &png)?;
+    std::fs::rename(&staging, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&staging);
+    })?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

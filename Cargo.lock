@@ -271,6 +271,7 @@ name = "glint"
 version = "0.1.0"
 dependencies = [
  "glint-capture",
+ "glint-editor",
  "glint-output",
  "glint-overlay",
  "glint-platform",
@@ -299,10 +300,15 @@ name = "glint-editor"
 version = "0.1.0"
 dependencies = [
  "glint-capture",
+ "glint-output",
  "glint-platform",
  "glint-render",
  "image",
+ "thiserror",
+ "tracing",
  "vello",
+ "wgpu",
+ "windows 0.101.0",
 ]
 
 [[package]]

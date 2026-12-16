@@ -6,7 +6,7 @@ mod save;
 
 pub use clipboard::copy_image;
 pub use encode::{dib_v5, encode_png};
-pub use save::{Timestamp, file_name, save_png, screenshots_folder};
+pub use save::{Timestamp, file_name, replace_png, save_png, screenshots_folder};
 
 #[derive(Debug, thiserror::Error)]
 pub enum OutputError {

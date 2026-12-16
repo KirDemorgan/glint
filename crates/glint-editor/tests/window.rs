@@ -1,0 +1,131 @@
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use glint_capture::Frame;
+use glint_editor::{Control, EditorEvent, EditorText, EditorWindow, Placement, Shape};
+use glint_platform::{MonitorId, Rect};
+use glint_render::{ChromeRenderer, Gpu};
+use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, SendMessageW, WM_CHAR, WM_CLOSE, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+};
+
+fn frame() -> Frame {
+    let (width, height) = (640, 400);
+    Frame {
+        monitor: MonitorId(1),
+        bounds: Rect::new(0, 0, width as i32, height as i32),
+        width,
+        height,
+        pixels: vec![180; (width * height * 4) as usize],
+    }
+}
+
+fn send(window: &EditorWindow, message: u32, wparam: usize, lparam: isize) {
+    // SAFETY: a synthetic message to the editor's own window.
+    unsafe {
+        SendMessageW(
+            window.hwnd(),
+            message,
+            Some(WPARAM(wparam)),
+            Some(LPARAM(lparam)),
+        )
+    };
+}
+
+fn at(x: i32, y: i32) -> isize {
+    ((x as u16) as isize) | (((y as u16) as isize) << 16)
+}
+
+fn pump(
+    window: &mut EditorWindow,
+    gpu: &Gpu,
+    renderer: &mut ChromeRenderer,
+) -> Option<EditorEvent> {
+    let started = Instant::now();
+    let mut event = None;
+    while started.elapsed() < Duration::from_millis(120) {
+        let mut message = MSG::default();
+        // SAFETY: a plain message pump on the thread that owns the window.
+        unsafe {
+            while PeekMessageW(&raw mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&raw const message);
+            }
+        }
+        event = event.or(window.update(gpu, renderer));
+    }
+    event
+}
+
+#[test]
+fn draws_with_keys_and_mouse_types_text_and_closes_when_nothing_is_unsaved() {
+    // SAFETY: affects only this test thread.
+    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let gpu = Gpu::new().expect("a DX12 adapter is available");
+    let mut renderer = ChromeRenderer::new(&gpu).unwrap();
+    let placement = Placement {
+        work_area: Rect::new(0, 0, 1600, 1000),
+        capture_scale: 1.0,
+    };
+    let mut window = EditorWindow::open(
+        &gpu,
+        frame(),
+        Path::new(r"C:\missing\shot.png"),
+        placement,
+        &EditorText::ENGLISH,
+    )
+    .unwrap();
+    assert_eq!(pump(&mut window, &gpu, &mut renderer), None);
+
+    send(&window, WM_KEYDOWN, usize::from(b'R'), 0);
+    send(&window, WM_LBUTTONDOWN, 0, at(400, 300));
+    send(&window, WM_MOUSEMOVE, 1, at(500, 360));
+    send(&window, WM_LBUTTONUP, 0, at(520, 380));
+    send(&window, WM_KEYDOWN, usize::from(b'T'), 0);
+    send(&window, WM_LBUTTONDOWN, 0, at(450, 450));
+    send(&window, WM_LBUTTONUP, 0, at(450, 450));
+    for unit in "Hi 😀".encode_utf16() {
+        send(&window, WM_CHAR, usize::from(unit), 0);
+    }
+    send(&window, WM_KEYDOWN, 0x0D, 0);
+    assert_eq!(pump(&mut window, &gpu, &mut renderer), None);
+
+    let shapes: Vec<&Shape> = window
+        .editor()
+        .document()
+        .contents
+        .annotations
+        .iter()
+        .map(|a| &a.shape)
+        .collect();
+    assert!(matches!(shapes[0], Shape::Rect { .. }), "{shapes:?}");
+    assert!(
+        matches!(shapes[1], Shape::Text { text, .. } if text == "Hi 😀"),
+        "{shapes:?}"
+    );
+
+    let undo = window
+        .toolbar()
+        .controls
+        .iter()
+        .find(|(control, _)| *control == Control::Undo)
+        .map(|(_, rect)| rect.center())
+        .unwrap();
+    for _ in 0..2 {
+        send(&window, WM_LBUTTONDOWN, 0, at(undo.x as i32, undo.y as i32));
+        send(&window, WM_LBUTTONUP, 0, at(undo.x as i32, undo.y as i32));
+    }
+    assert_eq!(pump(&mut window, &gpu, &mut renderer), None);
+    assert_eq!(window.editor().document().contents.annotations, []);
+
+    send(&window, WM_CLOSE, 0, 0);
+    assert_eq!(
+        pump(&mut window, &gpu, &mut renderer),
+        Some(EditorEvent::Closed),
+        "nothing unsaved, so no question"
+    );
+}

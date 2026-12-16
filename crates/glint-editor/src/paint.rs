@@ -27,6 +27,8 @@ pub struct Overlay {
     pub typing: Option<AnnotationId>,
     /// Image pixels per screen pixel, so the overlay keeps a constant on-screen weight.
     pub pixel: f64,
+    /// Shows the whole capture instead of the crop, while the crop is being changed.
+    pub whole_image: bool,
 }
 
 /// Draws a document: the capture, its annotations, and the editing overlay.
@@ -70,7 +72,11 @@ impl Painter {
         view: Affine,
         overlay: Overlay,
     ) {
-        let visible = document.visible();
+        let visible = if overlay.whole_image {
+            document.bounds()
+        } else {
+            document.visible()
+        };
         scene.push_clip_layer(Fill::NonZero, view, &visible);
         scene.draw_image(&ImageBrush::new(self.image.clone()), view);
         let mut used = Vec::new();

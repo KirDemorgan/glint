@@ -50,6 +50,15 @@ fn saving_twice_in_one_second_keeps_both_files() {
     assert_eq!(decoded.dimensions(), (5, 3));
     assert_eq!(decoded.get_pixel(4, 2).0, [200, 100, 14, 255]);
 
+    glint_output::replace_png(&image(), &first).unwrap();
+    let replaced = image::open(&first).unwrap().to_rgba8();
+    assert_eq!(replaced.dimensions(), (5, 3));
+    assert_eq!(
+        std::fs::read_dir(&folder).unwrap().count(),
+        2,
+        "no staging file left"
+    );
+
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
