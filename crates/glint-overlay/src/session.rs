@@ -19,7 +19,7 @@ pub struct DragModifiers {
 }
 
 /// What the user chose.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Region(Rect),
     Window { id: WindowId, frame: Rect },

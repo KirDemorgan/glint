@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 glint-capture.workspace = true
+glint-output.workspace = true
 glint-overlay.workspace = true
 glint-platform.workspace = true
 glint-render.workspace = true
