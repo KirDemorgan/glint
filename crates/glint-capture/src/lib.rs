@@ -6,7 +6,7 @@
 mod frame;
 mod gdi;
 
-pub use frame::Frame;
+pub use frame::{Frame, compose};
 pub use gdi::freeze_monitors;
 
 /// Errors returned by capture backends.

@@ -51,6 +51,45 @@ impl Frame {
     }
 }
 
+/// The image of a virtual-desktop `region` assembled from every frame it touches, so a window
+/// spanning monitors comes out whole. Parts no monitor shows are transparent. `None` when the
+/// region is empty or lies off every frame.
+#[must_use]
+pub fn compose(frames: &[Frame], region: Rect) -> Option<Frame> {
+    if region.is_empty() {
+        return None;
+    }
+    let pieces: Vec<Frame> = frames
+        .iter()
+        .filter_map(|frame| frame.crop(region))
+        .collect();
+    let monitor = pieces.first()?.monitor;
+    if let [piece] = pieces.as_slice()
+        && piece.bounds == region
+    {
+        return Some(piece.clone());
+    }
+
+    let (width, height) = (region.width(), region.height());
+    let stride = width as usize * Frame::BYTES_PER_PIXEL;
+    let mut pixels = vec![0; stride * height as usize];
+    for piece in &pieces {
+        let at = piece.bounds.relative_to(region.origin());
+        for (row, line) in piece.pixels.chunks_exact(piece.stride()).enumerate() {
+            let start =
+                (at.top as usize + row) * stride + at.left as usize * Frame::BYTES_PER_PIXEL;
+            pixels[start..start + line.len()].copy_from_slice(line);
+        }
+    }
+    Some(Frame {
+        monitor,
+        bounds: region,
+        width,
+        height,
+        pixels,
+    })
+}
+
 impl std::fmt::Debug for Frame {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Frame")
@@ -109,5 +148,53 @@ mod tests {
     fn debug_omits_pixel_data() {
         let text = format!("{:?}", gradient(Rect::new(0, 0, 2, 2)));
         assert!(text.contains("bytes: 16"), "{text}");
+    }
+    #[test]
+    fn compose_inside_one_monitor_is_a_plain_crop() {
+        let frame = gradient(Rect::new(0, 0, 8, 8));
+        let region = Rect::new(2, 3, 5, 6);
+        assert_eq!(
+            compose(std::slice::from_ref(&frame), region),
+            frame.crop(region)
+        );
+    }
+
+    #[test]
+    fn compose_stitches_a_region_across_monitors_and_leaves_gaps_transparent() {
+        let left = gradient(Rect::new(-4, 0, 0, 4));
+        let right = gradient(Rect::new(0, 2, 4, 6));
+        let image = compose(&[left, right], Rect::new(-2, 1, 2, 4)).unwrap();
+        assert_eq!((image.width, image.height), (4, 3));
+        assert_eq!(image.bounds, Rect::new(-2, 1, 2, 4));
+        assert_eq!(
+            image.pixel(0, 0),
+            Some([2, 1, 0, 255]),
+            "from the left monitor"
+        );
+        assert_eq!(
+            image.pixel(2, 1),
+            Some([0, 0, 0, 255]),
+            "right monitor's first pixel"
+        );
+        assert_eq!(image.pixel(3, 2), Some([1, 1, 0, 255]));
+        assert_eq!(
+            image.pixel(2, 0),
+            Some([0, 0, 0, 0]),
+            "no monitor shows this pixel"
+        );
+    }
+
+    #[test]
+    fn compose_off_every_monitor_or_empty_is_none() {
+        let frame = gradient(Rect::new(0, 0, 4, 4));
+        assert_eq!(
+            compose(std::slice::from_ref(&frame), Rect::new(10, 10, 12, 12)),
+            None
+        );
+        assert_eq!(
+            compose(std::slice::from_ref(&frame), Rect::new(1, 1, 1, 3)),
+            None
+        );
+        assert_eq!(compose(&[], Rect::new(0, 0, 2, 2)), None);
     }
 }
