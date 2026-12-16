@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 glint-capture.workspace = true
 glint-motion.workspace = true
+glint-output.workspace = true
 glint-platform.workspace = true
 glint-render.workspace = true
 thiserror.workspace = true
@@ -22,6 +23,7 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
