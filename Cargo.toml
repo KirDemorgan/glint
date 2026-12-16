@@ -17,12 +17,15 @@ glint-output = { path = "crates/glint-output" }
 glint-overlay = { path = "crates/glint-overlay" }
 glint-platform = { path = "crates/glint-platform" }
 glint-render = { path = "crates/glint-render" }
+glint-shell = { path = "crates/glint-shell" }
 
 bytemuck = { version = "1.25.2", features = ["derive"] }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 parley = "0.14.0"
 pollster = "1.0.3"
 raw-window-handle = "0.6.2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 thiserror = "2.0.21"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
