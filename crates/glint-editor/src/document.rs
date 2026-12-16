@@ -262,6 +262,25 @@ impl Document {
         self.contents.crop.unwrap_or_else(|| self.bounds())
     }
 
+    /// How far the crop may reach: the image and half its longer side around it, which becomes
+    /// blank space for notes.
+    #[must_use]
+    pub fn crop_reach(&self) -> Rect {
+        let margin = f64::from(self.width.max(self.height)) / 2.0;
+        self.bounds().inflate(margin, margin)
+    }
+
+    /// Whether the crop reaches past the image, adding blank space.
+    #[must_use]
+    pub fn is_extended(&self) -> bool {
+        let bounds = self.bounds();
+        let visible = self.visible();
+        visible.x0 < bounds.x0
+            || visible.y0 < bounds.y0
+            || visible.x1 > bounds.x1
+            || visible.y1 > bounds.y1
+    }
+
     /// Everything the exported picture shows: the visible part and its backdrop.
     #[must_use]
     pub fn canvas(&self) -> Rect {

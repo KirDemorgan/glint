@@ -258,3 +258,37 @@ fn redaction_covers_solidly_and_spotlights_dim_everything_else() {
         "dimmed: {outside:?} from {original:?}"
     );
 }
+
+#[test]
+fn cropping_past_the_edge_adds_blank_space_for_notes() {
+    let source = gradient(200, 100);
+    let mut editor = Editor::new(Document::new(200, 100, 1.0));
+    drag(&mut editor, Tool::Crop, (0.0, 0.0), (200.0, 160.0));
+    editor.set_tool(Tool::Text);
+    editor.pointer_down((20.0, 130.0).into(), Modifiers::default());
+    editor.type_text("Note");
+    editor.finish_text();
+
+    let gpu = Gpu::new().expect("a DX12 adapter is available");
+    let mut renderer = ChromeRenderer::new(&gpu).unwrap();
+    let mut painter = Painter::new(source.clone());
+    let image = painter
+        .export(&gpu, &mut renderer, editor.document())
+        .unwrap();
+    assert_eq!((image.width, image.height), (200, 160));
+    assert_eq!(
+        pixel(&image, 50, 50),
+        pixel(&source, 50, 50),
+        "the capture is unchanged"
+    );
+    assert_eq!(
+        pixel(&image, 190, 150),
+        [255, 255, 255, 255],
+        "below it is blank"
+    );
+    let note: Vec<[u8; 4]> = (20..80).map(|x| pixel(&image, x, 130)).collect();
+    assert!(
+        note.iter().any(|p| p[0] < 200),
+        "the note is written on the blank space"
+    );
+}

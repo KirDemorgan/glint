@@ -18,6 +18,8 @@ use crate::{Annotation, AnnotationId, Beautify, Document, Handle, Shape};
 /// Mosaic block size in logical pixels; scaled by the capture's display scale.
 const PIXELATE_BLOCK: f64 = 12.0;
 const MARKER_OPACITY: f32 = 0.42;
+/// Blank space a crop adds beyond the capture.
+const BLANK: Color = Color::WHITE;
 const REDACT: Color = Color::from_rgb8(18, 18, 20);
 const SPOTLIGHT_DIM: Color = Color::from_rgba8(0, 0, 0, 150);
 const TEXT_SHADOW: Color = Color::from_rgba8(0, 0, 0, 110);
@@ -76,7 +78,7 @@ impl Painter {
         overlay: Overlay,
     ) {
         let visible = if overlay.whole_image {
-            document.bounds()
+            document.bounds().union(document.visible())
         } else {
             document.visible()
         };
@@ -90,6 +92,9 @@ impl Painter {
             view,
             &RoundedRect::from_rect(visible, radius),
         );
+        if !document.bounds().contains_rect(visible) {
+            scene.fill(Fill::NonZero, view, BLANK, None, &visible);
+        }
         scene.draw_image(&ImageBrush::new(self.image.clone()), view);
         paint_spotlights(scene, document, visible, view);
         let mut used = Vec::new();

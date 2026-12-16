@@ -609,7 +609,12 @@ impl EditorWindow {
     fn shown_area(&self) -> Rect {
         let document = self.editor.document();
         if self.editor.tool() == Tool::Crop {
-            document.bounds()
+            let bounds = document.bounds();
+            let room = bounds.width().max(bounds.height()) * 0.12;
+            bounds
+                .inflate(room, room)
+                .union(document.visible())
+                .intersect(document.crop_reach())
         } else {
             document.canvas()
         }

@@ -489,7 +489,7 @@ impl Editor {
     }
 
     fn clamp(&self, point: Point) -> Point {
-        let bounds = self.document.bounds();
+        let bounds = self.document.crop_reach();
         Point::new(
             point.x.clamp(bounds.x0, bounds.x1),
             point.y.clamp(bounds.y0, bounds.y1),
@@ -849,20 +849,25 @@ mod tests {
     }
 
     #[test]
-    fn crop_is_clamped_to_the_image_and_tiny_crops_are_ignored() {
+    fn crop_can_reach_past_the_image_within_limits_and_tiny_crops_are_ignored() {
         let mut editor = editor();
         editor.set_tool(Tool::Crop);
-        drag(&mut editor, (-50.0, 20.0), (200.0, 500.0), PLAIN);
+        drag(&mut editor, (20.0, 20.0), (200.0, 280.0), PLAIN);
+        assert!(!editor.document().is_extended());
+        drag(&mut editor, (-50.0, 20.0), (200.0, 900.0), PLAIN);
         assert_eq!(
             editor.document().contents.crop,
-            Some(Rect::new(0.0, 20.0, 200.0, 300.0))
+            Some(Rect::new(-50.0, 20.0, 200.0, 500.0)),
+            "half the longer side is the most blank space added"
         );
+        assert!(editor.document().is_extended());
         drag(&mut editor, (10.0, 10.0), (11.0, 40.0), PLAIN);
         assert_eq!(
             editor.document().contents.crop,
-            Some(Rect::new(0.0, 20.0, 200.0, 300.0)),
+            Some(Rect::new(-50.0, 20.0, 200.0, 500.0)),
             "a sliver keeps the previous crop"
         );
+        editor.undo();
         editor.undo();
         assert_eq!(editor.document().contents.crop, None);
     }
