@@ -11,6 +11,9 @@ repository = "https://github.com/KirDemorgan/glint"
 publish = false
 
 [workspace.dependencies]
+glint-platform = { path = "crates/glint-platform" }
+
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 thiserror = "2.0.21"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
