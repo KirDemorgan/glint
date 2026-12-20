@@ -10,15 +10,34 @@ use crate::{Hotkey, Result, ShellError, Win32Context};
 /// working as settings are added.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "snake_case")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent on/off preferences"
+)]
 pub struct Settings {
     /// Opens the capture overlay from anywhere.
     pub capture_hotkey: Hotkey,
+    /// Puts every capture on the clipboard.
+    pub copy_to_clipboard: bool,
+    /// Saves every capture to the Screenshots folder.
+    pub save_to_folder: bool,
+    /// Shows the preview card after a capture.
+    pub show_preview: bool,
+    /// Flashes the captured area.
+    pub flash: bool,
+    /// Plays a quiet shutter sound.
+    pub sound: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             capture_hotkey: Hotkey::PRINT_SCREEN,
+            copy_to_clipboard: true,
+            save_to_folder: true,
+            show_preview: true,
+            flash: true,
+            sound: false,
         }
     }
 }
@@ -78,6 +97,8 @@ mod tests {
 
         let settings = Settings {
             capture_hotkey: "Ctrl+Shift+S".parse().unwrap(),
+            sound: true,
+            ..Settings::default()
         };
         settings.save(&path).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();

@@ -31,8 +31,6 @@ pub struct ShellText {
     pub autostart: &'static str,
     pub quit: &'static str,
     pub tooltip_suffix: &'static str,
-    pub started_title: &'static str,
-    pub started_body: &'static str,
     pub hotkey_failed_title: &'static str,
 }
 
@@ -43,8 +41,6 @@ impl ShellText {
         autostart: "Start with Windows",
         quit: "Quit Glint",
         tooltip_suffix: "to take a screenshot",
-        started_title: "Glint is running",
-        started_body: "to take a screenshot. Glint stays in the notification area.",
         hotkey_failed_title: "The screenshot shortcut is not available",
     };
 
@@ -54,8 +50,6 @@ impl ShellText {
         autostart: "Запускать вместе с Windows",
         quit: "Выйти из Glint",
         tooltip_suffix: "— сделать снимок",
-        started_title: "Glint запущен",
-        started_body: "— сделать снимок. Glint живёт в области уведомлений.",
         hotkey_failed_title: "Клавиша снимка недоступна",
     };
 
@@ -68,10 +62,6 @@ impl ShellText {
 
     pub fn tooltip(&self, hotkey: Hotkey) -> String {
         format!("Glint · {hotkey} {}", self.tooltip_suffix)
-    }
-
-    pub fn started(&self, hotkey: Hotkey) -> String {
-        format!("{hotkey} {}", self.started_body)
     }
 
     pub fn menu(&self, hotkey: Hotkey, autostart: bool) -> Vec<MenuEntry> {
@@ -143,10 +133,9 @@ mod tests {
             text.tooltip(Hotkey::PRINT_SCREEN),
             "Glint · PrintScreen to take a screenshot"
         );
-        assert!(
-            ShellText::for_language(Language::Russian)
-                .started(Hotkey::PRINT_SCREEN)
-                .starts_with("PrintScreen — сделать снимок")
+        assert_eq!(
+            ShellText::for_language(Language::Russian).tooltip(Hotkey::PRINT_SCREEN),
+            "Glint · PrintScreen — сделать снимок"
         );
         for text in [&ShellText::ENGLISH, &ShellText::RUSSIAN] {
             assert!(

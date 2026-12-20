@@ -272,12 +272,14 @@ version = "0.1.0"
 dependencies = [
  "glint-capture",
  "glint-editor",
+ "glint-home",
  "glint-output",
  "glint-overlay",
  "glint-platform",
  "glint-preview",
  "glint-render",
  "glint-shell",
+ "image",
  "thiserror",
  "tracing",
  "tracing-subscriber",
@@ -304,6 +306,22 @@ dependencies = [
  "glint-output",
  "glint-platform",
  "glint-render",
+ "image",
+ "thiserror",
+ "tracing",
+ "vello",
+ "wgpu",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "glint-home"
+version = "0.1.0"
+dependencies = [
+ "glint-capture",
+ "glint-platform",
+ "glint-render",
+ "glint-shell",
  "image",
  "thiserror",
  "tracing",

@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use glint_capture::Frame;
 use glint_editor::{EditorEvent, EditorText, EditorWindow, Placement};
+use glint_home::{HomeEvent, HomeText, HomeWindow};
 use glint_overlay::{Outcome, Overlay, Renderers, SelectionSession};
 use glint_platform::{Language, Monitor, Point, Rect};
 use glint_preview::{Preview, PreviewAction};
@@ -62,8 +63,8 @@ fn main() {
             return;
         }
     };
-    match App::start(background) {
-        Ok(app) => app.run(),
+    match App::start() {
+        Ok(app) => app.run(!background),
         Err(error) => tracing::error!(%error, "Glint could not start"),
     }
     drop(instance);
@@ -74,8 +75,10 @@ struct App {
     window: HostWindow,
     tray: TrayIcon,
     _icon: Icon,
-    _hook: Option<HotkeyHook>,
+    hook: Option<HotkeyHook>,
     settings: Settings,
+    /// The main window, while it is open.
+    home: Option<HomeWindow>,
     text: &'static ShellText,
     gpu: Gpu,
     renderers: Renderers,
@@ -94,10 +97,11 @@ struct LastCapture {
 }
 
 impl App {
-    fn start(background: bool) -> Result<Self, AppError> {
+    fn start() -> Result<Self, AppError> {
         let started = Instant::now();
         apply_accent();
         let text = ShellText::for_language(Language::of_user_interface());
+        clear_scratch_folder();
         let settings = load_settings();
         let hotkey = settings.capture_hotkey;
 
@@ -113,9 +117,6 @@ impl App {
             }
         };
         refresh_autostart();
-        if !background {
-            tray.notify(text.started_title, &text.started(hotkey));
-        }
         tracing::info!(elapsed = ?started.elapsed(), %hotkey, "tray ready");
 
         let gpu = Gpu::new()?;
@@ -125,8 +126,9 @@ impl App {
             window,
             tray,
             _icon: icon,
-            _hook: hook,
+            hook,
             settings,
+            home: None,
             text,
             gpu,
             renderers,
@@ -140,7 +142,10 @@ impl App {
         })
     }
 
-    fn run(mut self) {
+    fn run(mut self, open_home: bool) {
+        if open_home {
+            self.open_home();
+        }
         let mut message = MSG::default();
         // SAFETY: the app's message loop; every window it serves belongs to this thread.
         while unsafe { GetMessageW(&raw mut message, None, 0, 0) }.as_bool() {
@@ -154,22 +159,22 @@ impl App {
             }
             self.update_preview();
             self.update_editors();
+            self.update_home();
         }
         tracing::info!("glint exiting");
     }
 
     fn handle(&mut self, event: ShellEvent) {
         match event {
-            ShellEvent::Hotkey(_) | ShellEvent::TrayActivated | ShellEvent::CaptureRequested => {
-                self.capture_and_deliver();
-                for event in events_after_capture(HostWindow::drain_events()) {
-                    self.handle(event);
-                }
-            }
+            ShellEvent::Hotkey(_) => self.capture_now(),
+            ShellEvent::TrayActivated | ShellEvent::CaptureRequested => self.open_home(),
             ShellEvent::TrayMenu { x, y } => self.show_menu(x, y),
             ShellEvent::AppearanceChanged => {
                 apply_accent();
                 self.editors.iter_mut().for_each(EditorWindow::refresh);
+                if let Some(home) = &mut self.home {
+                    home.refresh();
+                }
             }
             ShellEvent::TaskbarRestarted => {
                 if let Err(error) = self.tray.show() {
@@ -182,8 +187,9 @@ impl App {
     fn capture_and_deliver(&mut self) {
         self.preview = None;
         match capture(&self.gpu, &mut self.renderers) {
-            Ok(Some(image)) => match deliver(&image) {
-                Ok(path) => self.show_preview(&image, &path),
+            Ok(Some(image)) => match deliver(&image, &self.settings) {
+                Ok(path) if self.settings.show_preview => self.show_preview(&image, &path),
+                Ok(_) => {}
                 Err(error) => tracing::error!(%error, "could not hand over the screenshot"),
             },
             Ok(None) => tracing::info!("capture cancelled"),
@@ -245,25 +251,112 @@ impl App {
         }
     }
 
-    fn open_editor(&mut self, path: &std::path::Path) {
-        let Some(capture) = self.last_capture.as_ref().filter(|c| c.path == path) else {
-            tracing::warn!(path = %path.display(), "the capture is gone; opening the file instead");
-            if let Err(error) = glint_shell::open_path(path) {
-                tracing::error!(%error, "could not open the screenshot");
+    /// Captures now, then handles whatever else arrived while the overlay was open.
+    fn capture_now(&mut self) {
+        self.home = None;
+        self.capture_and_deliver();
+        for event in events_after_capture(HostWindow::drain_events()) {
+            self.handle(event);
+        }
+    }
+
+    fn open_home(&mut self) {
+        if let Some(home) = &self.home {
+            home.activate();
+            return;
+        }
+        let Some(monitor) = primary_monitor() else {
+            return;
+        };
+        let folder = glint_output::screenshots_folder().unwrap_or_else(|_| scratch_folder());
+        let text = match Language::of_user_interface() {
+            Language::Russian => &HomeText::RUSSIAN,
+            Language::English => &HomeText::ENGLISH,
+        };
+        let autostart = Autostart::glint().is_enabled().unwrap_or(false);
+        match HomeWindow::open(
+            &self.gpu,
+            self.settings.clone(),
+            autostart,
+            &folder,
+            monitor.work_area,
+            text,
+        ) {
+            Ok(home) => {
+                glint_shell::set_window_icons(
+                    home.hwnd(),
+                    &self.window_icons.0,
+                    &self.window_icons.1,
+                );
+                self.home = Some(home);
             }
+            Err(error) => tracing::error!(%error, "could not open the main window"),
+        }
+    }
+
+    fn update_home(&mut self) {
+        let Some(home) = &mut self.home else {
+            return;
+        };
+        let events = home.update(&self.gpu, &mut self.renderers.chrome);
+        for event in events {
+            match event {
+                HomeEvent::Capture => {
+                    self.capture_now();
+                    return;
+                }
+                HomeEvent::Open(path) => self.open_editor(&path),
+                HomeEvent::Settings(settings) => self.apply_settings(settings),
+                HomeEvent::Autostart(enabled) => {
+                    if let Err(error) = set_autostart(enabled) {
+                        tracing::error!(%error, "could not change autostart");
+                    }
+                }
+                HomeEvent::OpenFolder => open_screenshots_folder(),
+                HomeEvent::RecordingHotkey(true) => self.hook = None,
+                HomeEvent::RecordingHotkey(false) => self.install_hook(),
+                HomeEvent::Closed => {
+                    self.home = None;
+                    return;
+                }
+            }
+        }
+    }
+
+    fn apply_settings(&mut self, settings: Settings) {
+        let hotkey_changed = settings.capture_hotkey != self.settings.capture_hotkey;
+        self.settings = settings;
+        if let Err(error) = Settings::default_path().and_then(|path| self.settings.save(&path)) {
+            tracing::error!(%error, "could not save the settings");
+        }
+        if hotkey_changed {
+            self.install_hook();
+        }
+        tracing::info!(settings = ?self.settings, "settings changed");
+    }
+
+    fn install_hook(&mut self) {
+        self.hook = None;
+        match HotkeyHook::install(vec![self.settings.capture_hotkey], &self.window) {
+            Ok(hook) => self.hook = Some(hook),
+            Err(error) => tracing::error!(%error, "global hotkey unavailable"),
+        }
+    }
+
+    fn open_editor(&mut self, path: &std::path::Path) {
+        let opened = match self.last_capture.as_ref().filter(|c| c.path == path) {
+            Some(capture) => Some((capture.image.clone(), capture.placement)),
+            None => load_for_editor(path),
+        };
+        let Some((image, placement)) = opened else {
+            tracing::warn!(path = %path.display(), "the screenshot cannot be read");
             return;
         };
         let text = match Language::of_user_interface() {
             Language::Russian => &EditorText::RUSSIAN,
             Language::English => &EditorText::ENGLISH,
         };
-        match EditorWindow::open(
-            &self.gpu,
-            capture.image.clone(),
-            &capture.path,
-            capture.placement,
-            text,
-        ) {
+        match EditorWindow::open(&self.gpu, image, path, placement, text) {
             Ok(editor) => {
                 glint_shell::set_window_icons(
                     editor.hwnd(),
@@ -288,15 +381,8 @@ impl App {
         let entries = self.text.menu(self.settings.capture_hotkey, autostart);
         let chosen = glint_shell::show_menu(&self.window, &entries, Some((x, y)));
         match chosen.and_then(Command::from_id) {
-            Some(Command::Capture) => self.handle(ShellEvent::CaptureRequested),
-            Some(Command::OpenFolder) => {
-                let opened = glint_output::screenshots_folder()
-                    .map_err(AppError::from)
-                    .and_then(|folder| Ok(glint_shell::open_path(&folder)?));
-                if let Err(error) = opened {
-                    tracing::error!(%error, "could not open the screenshots folder");
-                }
-            }
+            Some(Command::Capture) => self.capture_now(),
+            Some(Command::OpenFolder) => open_screenshots_folder(),
             Some(Command::ToggleAutostart) => {
                 if let Err(error) = set_autostart(!autostart) {
                     tracing::error!(%error, "could not change autostart");
@@ -307,6 +393,51 @@ impl App {
             None => {}
         }
     }
+}
+
+fn open_screenshots_folder() {
+    let opened = glint_output::screenshots_folder()
+        .map_err(AppError::from)
+        .and_then(|folder| Ok(glint_shell::open_path(&folder)?));
+    if let Err(error) = opened {
+        tracing::error!(%error, "could not open the screenshots folder");
+    }
+}
+
+fn primary_monitor() -> Option<Monitor> {
+    let monitors = glint_platform::enumerate_monitors().ok()?;
+    monitors
+        .iter()
+        .find(|monitor| monitor.is_primary)
+        .or(monitors.first())
+        .cloned()
+}
+
+/// A saved screenshot read back for the editor, placed on the primary monitor.
+fn load_for_editor(path: &std::path::Path) -> Option<(Frame, Placement)> {
+    let rgba = image::open(path).ok()?.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    let frame = Frame {
+        monitor: glint_platform::MonitorId(0),
+        bounds: Rect::new(
+            0,
+            0,
+            i32::try_from(width).ok()?,
+            i32::try_from(height).ok()?,
+        ),
+        width,
+        height,
+        pixels: rgba
+            .pixels()
+            .flat_map(|p| [p[2], p[1], p[0], p[3]])
+            .collect(),
+    };
+    let monitor = primary_monitor()?;
+    let placement = Placement {
+        work_area: monitor.work_area,
+        capture_scale: f64::from(monitor.scale()),
+    };
+    Some((frame, placement))
 }
 
 /// Requests that arrive while the overlay is open are answered by that overlay, so only
@@ -398,11 +529,17 @@ fn home_monitor(monitors: &[Monitor], bounds: Rect) -> Option<&Monitor> {
 }
 
 /// Copies the screenshot to the clipboard and saves it to the Screenshots folder.
-fn deliver(image: &Frame) -> Result<std::path::PathBuf, AppError> {
+fn deliver(image: &Frame, settings: &Settings) -> Result<std::path::PathBuf, AppError> {
     let started = Instant::now();
-    glint_output::copy_image(image)?;
+    if settings.copy_to_clipboard {
+        glint_output::copy_image(image)?;
+    }
     let copied = started.elapsed();
-    let folder = glint_output::screenshots_folder()?;
+    let folder = if settings.save_to_folder {
+        glint_output::screenshots_folder()?
+    } else {
+        scratch_folder()
+    };
     let path = glint_output::save_png(image, &folder, glint_output::Timestamp::now())?;
     tracing::info!(
         path = %path.display(),
@@ -410,9 +547,29 @@ fn deliver(image: &Frame) -> Result<std::path::PathBuf, AppError> {
         height = image.height,
         ?copied,
         total = ?started.elapsed(),
-        "screenshot copied and saved"
+        clipboard = settings.copy_to_clipboard,
+        "screenshot delivered"
     );
     Ok(path)
+}
+
+/// Where captures go when they are not saved to the Screenshots folder: the preview card and
+/// the editor still need a file to drag and to save over.
+fn scratch_folder() -> std::path::PathBuf {
+    std::env::temp_dir().join("Glint")
+}
+
+/// Removes the captures a previous run left in the scratch folder.
+fn clear_scratch_folder() {
+    let Ok(entries) = std::fs::read_dir(scratch_folder()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|extension| extension == "png") {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 /// The pixels the user picked, cut from the frozen frames and trimmed to the desktop.
