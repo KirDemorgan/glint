@@ -8,6 +8,7 @@ use windows::Win32::UI::Shell::{
     NIM_MODIFY, NIM_SETVERSION, NIN_SELECT, NINF_KEY, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
     Shell_NotifyIconW,
 };
+use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     FindWindowW, GetCursorPos, MF_CHECKED, MF_SEPARATOR, MF_STRING, PostMessageW, RegisterClassExW,
@@ -158,11 +159,15 @@ impl HostWindow {
         EVENTS.with_borrow_mut(std::mem::take)
     }
 
-    /// Asks an already running Glint to capture. Returns `false` when none is running.
+    /// Asks an already running Glint to open its window. Returns `false` when none is running.
+    ///
+    /// This process was just launched by the user and may take the foreground; it passes that
+    /// right on, since the running copy is the one that shows a window.
     #[must_use]
     pub fn wake_running_instance() -> bool {
         // SAFETY: looks up a window by class and posts it a message.
         unsafe {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
             FindWindowW(HOST_CLASS, PCWSTR::null())
                 .is_ok_and(|hwnd| PostMessageW(Some(hwnd), WAKE, WPARAM(0), LPARAM(0)).is_ok())
         }

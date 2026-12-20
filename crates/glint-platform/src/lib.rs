@@ -5,12 +5,14 @@
 
 mod accent;
 mod display_config;
+mod focus;
 mod geometry;
 mod language;
 mod monitor;
 mod window;
 
 pub use accent::accent_color;
+pub use focus::bring_to_front;
 pub use geometry::{Point, Rect, Size};
 pub use language::Language;
 pub use monitor::{Monitor, MonitorId, enumerate_monitors};

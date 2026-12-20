@@ -5,13 +5,10 @@ use glint_platform::{Rect, WindowId};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
-use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    GetForegroundWindow, GetWindowThreadProcessId, IDC_CROSS, LoadCursorW, RegisterClassExW,
-    SW_SHOWNOACTIVATE, SetForegroundWindow, ShowWindow, WM_ERASEBKGND, WNDCLASSEXW,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, IDC_CROSS, LoadCursorW,
+    RegisterClassExW, SW_SHOWNOACTIVATE, ShowWindow, WM_ERASEBKGND, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{BOOL, PCWSTR, w};
 
@@ -78,26 +75,8 @@ impl OverlayWindow {
     }
 
     /// Takes the keyboard so Escape, Enter and the drag modifiers reach the overlay.
-    ///
-    /// Windows refuses the foreground to a background process, and the capture hotkey never
-    /// reaches Glint as input because the hook swallows it. Sharing the input queue of the window
-    /// that has the foreground for the moment of activation lifts that lock.
     pub(crate) fn focus(&self) {
-        // SAFETY: valid windows and threads; the input queues are detached again right away.
-        unsafe {
-            let foreground = GetForegroundWindow();
-            let their_thread = GetWindowThreadProcessId(foreground, None);
-            let our_thread = GetCurrentThreadId();
-            let attached = their_thread != 0
-                && their_thread != our_thread
-                && AttachThreadInput(our_thread, their_thread, true).as_bool();
-            let _ = BringWindowToTop(self.hwnd);
-            let _ = SetForegroundWindow(self.hwnd);
-            let _ = SetFocus(Some(self.hwnd));
-            if attached {
-                let _ = AttachThreadInput(our_thread, their_thread, false);
-            }
-        }
+        glint_platform::bring_to_front(self.hwnd);
     }
 }
 
