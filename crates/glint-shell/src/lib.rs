@@ -7,6 +7,7 @@ mod feedback;
 mod hook;
 mod hotkey;
 mod icon;
+mod icon_art;
 mod instance;
 mod settings;
 mod tray;
