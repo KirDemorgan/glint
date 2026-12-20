@@ -16,7 +16,7 @@ const BAR_RADIUS: f64 = 14.0;
 const BUTTON_RADIUS: f64 = 10.0;
 const ESCAPE_SIZE: f64 = 56.0;
 const ESCAPE_GAP: f64 = 8.0;
-const HINT_HEIGHT: f64 = 30.0;
+const HINT_HEIGHT: f64 = 32.0;
 const HINT_GAP: f64 = 8.0;
 const HINT_PADDING: f64 = 14.0;
 const CHIP_HEIGHT: f64 = 20.0;
@@ -38,27 +38,27 @@ const SECONDARY: Color = Color::from_rgba8(255, 255, 255, 140);
 const UNAVAILABLE: Color = Color::from_rgba8(255, 255, 255, 92);
 
 const KEY_STYLE: TextStyle = TextStyle {
-    size: 10.0,
+    size: 11.0,
     weight: FontWeight::BOLD,
     tabular: true,
 };
 const LABEL_STYLE: TextStyle = TextStyle {
-    size: 10.0,
+    size: 12.0,
     weight: FontWeight::MEDIUM,
     tabular: false,
 };
 const SELECTED_LABEL_STYLE: TextStyle = TextStyle {
-    size: 10.0,
+    size: 12.0,
     weight: FontWeight::SEMI_BOLD,
     tabular: false,
 };
 const HINT_STYLE: TextStyle = TextStyle {
-    size: 10.5,
+    size: 12.5,
     weight: FontWeight::NORMAL,
     tabular: false,
 };
 const FULL_SCREEN_STYLE: TextStyle = TextStyle {
-    size: 12.0,
+    size: 13.0,
     weight: FontWeight::SEMI_BOLD,
     tabular: false,
 };
@@ -663,7 +663,7 @@ mod tests {
     fn bar_and_hint_stack_at_the_bottom_centre_and_full_screen_sits_on_top() {
         let layout = layout_on((1920, 1080), 1.0);
         assert_eq!(layout.hint.y1, 1080.0 - 16.0);
-        assert_eq!(layout.hint.height(), 30.0);
+        assert_eq!(layout.hint.height(), 32.0);
         assert_eq!(layout.bar.y1, layout.hint.y0 - 8.0);
         assert_eq!(layout.bar.size(), (478.0, 56.0).into());
         assert_eq!(layout.escape.size(), (56.0, 56.0).into());
@@ -740,7 +740,7 @@ mod tests {
                 .iter()
                 .all(|pane| (pane.opacity - 0.5).abs() < f32::EPSILON)
         );
-        assert!((glass[2].radius - 15.0).abs() < f32::EPSILON);
+        assert!((glass[2].radius - 16.0).abs() < f32::EPSILON);
         assert!((glass[0].left - layout.bar.x0 as f32).abs() < f32::EPSILON);
     }
 

@@ -146,7 +146,7 @@ impl Loupe {
         let line = text.line(
             &self.caption,
             TextStyle {
-                size: 12.0,
+                size: 12.5,
                 weight: parley::FontWeight::MEDIUM,
                 tabular: true,
             },
