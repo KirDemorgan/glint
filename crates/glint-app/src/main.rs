@@ -663,9 +663,41 @@ fn cursor_position() -> Point {
     Point::new(point.x, point.y)
 }
 
+/// A log larger than this is kept as the previous log when Glint starts.
+const LOG_LIMIT: u64 = 2 * 1024 * 1024;
+
+/// Logs to the console and to `%LOCALAPPDATA%\Glint\glint.log`, which keeps the last run or two.
 fn init_logging() {
+    use tracing_subscriber::fmt::writer::MakeWriterExt;
     let filter = EnvFilter::try_from_env("GLINT_LOG").unwrap_or_else(|_| EnvFilter::new("info"));
-    tracing_subscriber::fmt().with_env_filter(filter).init();
+    let builder = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_ansi(false);
+    match open_log() {
+        Some(file) => builder
+            .with_writer(std::io::stdout.and(std::sync::Mutex::new(file)))
+            .init(),
+        None => builder.init(),
+    }
+}
+
+fn open_log() -> Option<std::fs::File> {
+    let folder = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Glint");
+    std::fs::create_dir_all(&folder).ok()?;
+    let path = folder.join("glint.log");
+    rotate_log(&path, &folder.join("glint.old.log"), LOG_LIMIT);
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .ok()
+}
+
+/// Moves `log` aside to `old` once it grows past `limit` bytes.
+fn rotate_log(log: &std::path::Path, old: &std::path::Path, limit: u64) {
+    if std::fs::metadata(log).is_ok_and(|meta| meta.len() > limit) {
+        let _ = std::fs::rename(log, old);
+    }
 }
 
 fn enable_per_monitor_dpi() {
@@ -725,6 +757,20 @@ mod tests {
         let nowhere = Rect::new(9000, 9000, 9100, 9100);
         assert!(home_monitor(&monitors, nowhere).unwrap().is_primary);
         assert!(home_monitor(&[], mostly_left).is_none());
+    }
+
+    #[test]
+    fn a_large_log_is_moved_aside_and_a_small_one_kept() {
+        let folder = std::env::temp_dir().join(format!("glint-log-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (log, old) = (folder.join("glint.log"), folder.join("glint.old.log"));
+        std::fs::write(&log, vec![b'x'; 10]).unwrap();
+        rotate_log(&log, &old, 100);
+        assert!(log.exists() && !old.exists());
+        std::fs::write(&log, vec![b'x'; 200]).unwrap();
+        rotate_log(&log, &old, 100);
+        assert!(!log.exists() && old.exists());
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
