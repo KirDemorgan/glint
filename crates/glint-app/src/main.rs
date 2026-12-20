@@ -12,8 +12,8 @@ use glint_platform::{Language, Monitor, Point, Rect};
 use glint_preview::{Preview, PreviewAction};
 use glint_render::Gpu;
 use glint_shell::{
-    Autostart, BACKGROUND_FLAG, HostWindow, HotkeyHook, Icon, Settings, ShellEvent, SingleInstance,
-    TrayIcon,
+    Autostart, BACKGROUND_FLAG, Flash, HostWindow, HotkeyHook, Icon, Settings, ShellEvent,
+    SingleInstance, TrayIcon,
 };
 use menu::{Command, ShellText};
 use tracing_subscriber::EnvFilter;
@@ -22,7 +22,8 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetCursorPos, GetMessageW, MSG, PostQuitMessage, TranslateMessage,
+    DispatchMessageW, GetCursorPos, GetMessageW, KillTimer, MSG, PostQuitMessage, SetTimer,
+    TranslateMessage,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -79,6 +80,8 @@ struct App {
     settings: Settings,
     /// The main window, while it is open.
     home: Option<HomeWindow>,
+    /// The flash over the last capture and the thread timer that fades it.
+    flash: Option<(Flash, usize)>,
     text: &'static ShellText,
     gpu: Gpu,
     renderers: Renderers,
@@ -129,6 +132,7 @@ impl App {
             hook,
             settings,
             home: None,
+            flash: None,
             text,
             gpu,
             renderers,
@@ -160,6 +164,7 @@ impl App {
             self.update_preview();
             self.update_editors();
             self.update_home();
+            self.update_flash();
         }
         tracing::info!("glint exiting");
     }
@@ -187,13 +192,43 @@ impl App {
     fn capture_and_deliver(&mut self) {
         self.preview = None;
         match capture(&self.gpu, &mut self.renderers) {
-            Ok(Some(image)) => match deliver(&image, &self.settings) {
-                Ok(path) if self.settings.show_preview => self.show_preview(&image, &path),
-                Ok(_) => {}
-                Err(error) => tracing::error!(%error, "could not hand over the screenshot"),
-            },
+            Ok(Some(image)) => {
+                self.signal_capture(&image);
+                match deliver(&image, &self.settings) {
+                    Ok(path) if self.settings.show_preview => self.show_preview(&image, &path),
+                    Ok(_) => {}
+                    Err(error) => tracing::error!(%error, "could not hand over the screenshot"),
+                }
+            }
             Ok(None) => tracing::info!("capture cancelled"),
             Err(error) => tracing::error!(%error, "capture failed"),
+        }
+    }
+
+    /// The flash and the shutter sound, as the user chose. Never fails the capture.
+    fn signal_capture(&mut self, image: &Frame) {
+        if self.settings.sound {
+            glint_shell::play_shutter();
+        }
+        if self.settings.flash {
+            match Flash::show(image.bounds) {
+                Ok(flash) => {
+                    // SAFETY: a thread timer that wakes the message loop to fade the flash.
+                    let timer = unsafe { SetTimer(None, 0, 15, None) };
+                    self.flash = Some((flash, timer));
+                }
+                Err(error) => tracing::warn!(%error, "no flash"),
+            }
+        }
+    }
+
+    fn update_flash(&mut self) {
+        if let Some((flash, timer)) = &self.flash
+            && !flash.update()
+        {
+            // SAFETY: stops the thread timer started with the flash.
+            let _ = unsafe { KillTimer(None, *timer) };
+            self.flash = None;
         }
     }
 

@@ -406,6 +406,7 @@ dependencies = [
 name = "glint-shell"
 version = "0.1.0"
 dependencies = [
+ "glint-platform",
  "image",
  "serde",
  "serde_json",
