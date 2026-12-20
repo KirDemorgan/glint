@@ -444,6 +444,21 @@ fn capture(gpu: &Gpu, renderers: &mut Renderers) -> Result<Option<Frame>, AppErr
     let outcome = overlay.run(gpu, renderers, &mut session)?;
     drop(overlay);
     tracing::info!(?outcome, "selection made");
+    if let Outcome::Window { id, frame } = outcome {
+        match glint_capture::capture_window(id, frame) {
+            Ok(image) => {
+                tracing::info!(
+                    width = image.width,
+                    height = image.height,
+                    "window captured whole"
+                );
+                return Ok(Some(image));
+            }
+            Err(error) => {
+                tracing::warn!(%error, "window capture failed; cutting it from the frozen screen");
+            }
+        }
+    }
     Ok(picked_image(outcome, &frames))
 }
 

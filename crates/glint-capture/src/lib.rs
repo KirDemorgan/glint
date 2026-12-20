@@ -5,9 +5,11 @@
 
 mod frame;
 mod gdi;
+mod window;
 
 pub use frame::{Frame, compose};
 pub use gdi::freeze_monitors;
+pub use window::capture_window;
 
 /// Errors returned by capture backends.
 #[derive(Debug, thiserror::Error)]
@@ -18,6 +20,8 @@ pub enum CaptureError {
         #[source]
         source: windows::core::Error,
     },
+    #[error("the compositor delivered no frame of the window")]
+    NoFrame,
 }
 
 pub type Result<T> = std::result::Result<T, CaptureError>;
