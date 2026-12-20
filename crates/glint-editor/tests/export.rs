@@ -292,3 +292,104 @@ fn cropping_past_the_edge_adds_blank_space_for_notes() {
         "the note is written on the blank space"
     );
 }
+
+fn screen(
+    painter: &mut Painter,
+    gpu: &Gpu,
+    renderer: &mut ChromeRenderer,
+    editor: &Editor,
+) -> Vec<u8> {
+    let document = editor.document();
+    painter.prepare(gpu, renderer, document).unwrap();
+    let mut scene = vello::Scene::new();
+    painter.paint(
+        &mut scene,
+        document,
+        vello::kurbo::Affine::IDENTITY,
+        glint_editor::Overlay::default(),
+    );
+    renderer
+        .render_rgba(gpu, &scene, document.width, document.height)
+        .unwrap()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|&[r, g, b, a]| [b, g, r, a])
+        .collect()
+}
+
+#[test]
+fn a_glass_drop_exports_exactly_as_it_is_shown() {
+    let source = gradient(320, 240);
+    let mut editor = Editor::new(Document::new(320, 240, 1.0));
+    drag(&mut editor, Tool::Line, (100.0, 120.0), (220.0, 120.0));
+    drag(&mut editor, Tool::Lens, (160.0, 120.0), (210.0, 120.0));
+    drag(&mut editor, Tool::Lens, (60.0, 60.0), (90.0, 60.0));
+
+    let gpu = Gpu::new().expect("a DX12 adapter is available");
+    let mut renderer = ChromeRenderer::new(&gpu).unwrap();
+    let mut painter = Painter::new(source.clone());
+    let shown = screen(&mut painter, &gpu, &mut renderer, &editor);
+    let exported = painter
+        .export(&gpu, &mut renderer, editor.document())
+        .unwrap();
+    assert_eq!(exported.pixels, shown, "the export is the screen");
+
+    let beside = pixel(&exported, 104, 120);
+    assert!(
+        beside[2] > 230 && beside[1] < 60,
+        "the line beside the drop, in its soft shadow: {beside:?}"
+    );
+    let magnified = (114..=125).all(|y| {
+        let at = pixel(&exported, 160, y);
+        at[2] > 150 && at[1] < 120
+    });
+    assert!(magnified, "the drop doubles the line's width");
+    let past = pixel(&exported, 160, 129);
+    assert!(past[1] > 120, "and no further: {past:?}");
+    assert_ne!(
+        pixel(&exported, 160, 116),
+        pixel(&source, 160, 116),
+        "the glass changes what it covers"
+    );
+    assert_eq!(
+        pixel(&exported, 300, 220),
+        pixel(&source, 300, 220),
+        "away from the drops nothing changes"
+    );
+
+    editor.undo();
+    let one_left = painter
+        .export(&gpu, &mut renderer, editor.document())
+        .unwrap();
+    assert_eq!(
+        pixel(&one_left, 60, 60),
+        pixel(&source, 60, 60),
+        "an undone drop is gone"
+    );
+    painter.release(&mut renderer);
+}
+
+#[test]
+fn a_drop_over_a_mosaic_magnifies_the_mosaic_not_what_it_hides() {
+    let source = gradient(240, 160);
+    let mut editor = Editor::new(Document::new(240, 160, 1.0));
+    drag(&mut editor, Tool::Pixelate, (60.0, 40.0), (180.0, 120.0));
+    drag(&mut editor, Tool::Lens, (120.0, 80.0), (160.0, 80.0));
+
+    let gpu = Gpu::new().expect("a DX12 adapter is available");
+    let mut renderer = ChromeRenderer::new(&gpu).unwrap();
+    let mut painter = Painter::new(source.clone());
+    let image = painter
+        .export(&gpu, &mut renderer, editor.document())
+        .unwrap();
+    let row: Vec<[u8; 4]> = (110..=130).map(|x| pixel(&image, x, 80)).collect();
+    let distinct = row
+        .windows(2)
+        .filter(|pair| pair[0][2].abs_diff(pair[1][2]) > 2)
+        .count();
+    assert!(
+        distinct <= 2,
+        "blocks stay blocks under the glass, the gradient does not show through: {row:?}"
+    );
+}

@@ -202,3 +202,64 @@ fn draws_with_keys_and_mouse_types_text_and_closes_when_nothing_is_unsaved() {
         "nothing unsaved, so no question"
     );
 }
+
+#[test]
+fn the_glass_tool_places_a_drop_and_the_wheel_over_it_changes_its_zoom() {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+
+    // SAFETY: affects only this test thread.
+    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let gpu = Gpu::new().expect("a DX12 adapter is available");
+    let mut renderer = ChromeRenderer::new(&gpu).unwrap();
+    let placement = Placement {
+        work_area: Rect::new(0, 0, 1600, 1000),
+        capture_scale: 1.0,
+    };
+    let mut window = EditorWindow::open(
+        &gpu,
+        frame(),
+        Path::new(r"C:\missing\shot.png"),
+        placement,
+        &EditorText::ENGLISH,
+    )
+    .unwrap();
+    assert_eq!(pump(&mut window, &gpu, &mut renderer), None);
+
+    send(&window, WM_KEYDOWN, usize::from(b'M'), 0);
+    send(&window, WM_LBUTTONDOWN, 0, at(500, 400));
+    send(&window, WM_MOUSEMOVE, 1, at(560, 400));
+    send(&window, WM_LBUTTONUP, 0, at(580, 400));
+    assert_eq!(pump(&mut window, &gpu, &mut renderer), None);
+    let zoom = |window: &EditorWindow| match window.editor().document().contents.annotations[..] {
+        [ref only] => match only.shape {
+            Shape::Lens { zoom, radius, .. } => {
+                assert!(radius > 10.0, "sized by the drag: {radius}");
+                zoom
+            }
+            ref other => panic!("a glass drop, not {other:?}"),
+        },
+        ref all => panic!("one drop, not {all:?}"),
+    };
+    assert!((zoom(&window) - 2.0).abs() < f64::EPSILON);
+
+    let mut over = POINT { x: 500, y: 400 };
+    // SAFETY: converts a point of the editor's own window.
+    let _ = unsafe { ClientToScreen(window.hwnd(), &raw mut over) };
+    let camera_before = window.camera().is_fitted();
+    send(&window, WM_MOUSEWHEEL, 120usize << 16, at(over.x, over.y));
+    assert_eq!(pump(&mut window, &gpu, &mut renderer), None);
+    assert!(
+        (zoom(&window) - 2.5).abs() < f64::EPSILON,
+        "the wheel steps the zoom"
+    );
+    assert_eq!(
+        window.camera().is_fitted(),
+        camera_before,
+        "and does not scroll the view"
+    );
+
+    send(&window, WM_KEYDOWN, 0x2E, 0);
+    assert_eq!(pump(&mut window, &gpu, &mut renderer), None);
+    assert_eq!(window.editor().document().contents.annotations, []);
+}

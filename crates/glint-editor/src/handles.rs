@@ -248,6 +248,43 @@ mod tests {
     }
 
     #[test]
+    fn a_drop_resizes_from_four_edge_points_within_limits() {
+        let lens = Shape::Lens {
+            center: Point::new(100.0, 100.0),
+            radius: 30.0,
+            zoom: 2.0,
+        };
+        let handles = annotation(lens.clone()).handles();
+        assert_eq!(
+            handles,
+            [
+                (Handle::Box { x: 1, y: 0 }, Point::new(130.0, 100.0)),
+                (Handle::Box { x: 0, y: 1 }, Point::new(100.0, 130.0)),
+                (Handle::Box { x: -1, y: 0 }, Point::new(70.0, 100.0)),
+                (Handle::Box { x: 0, y: -1 }, Point::new(100.0, 70.0)),
+            ]
+        );
+        let radius = |shape: Shape| match shape {
+            Shape::Lens { radius, .. } => radius,
+            other => panic!("a drop, not {other:?}"),
+        };
+        let handle = Handle::Box { x: 1, y: 0 };
+        assert_eq!(
+            radius(reshape(&lens, handle, Point::new(100.0, 150.0), false, 1.0)),
+            50.0
+        );
+        assert_eq!(
+            radius(reshape(&lens, handle, Point::new(101.0, 100.0), false, 1.0)),
+            8.0
+        );
+        assert_eq!(
+            radius(reshape(&lens, Handle::Start, Point::ZERO, false, 1.0)),
+            30.0,
+            "no such handle"
+        );
+    }
+
+    #[test]
     fn box_handles_move_their_edges_and_flip_cleanly() {
         let rect = Shape::Rect {
             rect: Rect::new(10.0, 10.0, 50.0, 30.0),

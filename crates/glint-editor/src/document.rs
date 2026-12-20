@@ -536,3 +536,53 @@ mod tests {
         assert_eq!(document.visible().width(), 50.0);
     }
 }
+
+#[cfg(test)]
+mod lens_tests {
+    use super::*;
+
+    fn drop_at(center: (f64, f64), radius: f64) -> Annotation {
+        Annotation {
+            id: AnnotationId(1),
+            shape: Shape::Lens {
+                center: center.into(),
+                radius,
+                zoom: LENS_ZOOM,
+            },
+            style: Style {
+                color: PALETTE[0],
+                width: 10.0,
+            },
+        }
+    }
+
+    #[test]
+    fn a_drop_is_hit_inside_its_circle_regardless_of_stroke_weight() {
+        let lens = drop_at((100.0, 100.0), 40.0);
+        assert_eq!(lens.bounds(), Rect::new(60.0, 60.0, 140.0, 140.0));
+        assert!(lens.hit(Point::new(100.0, 140.0), 0.0));
+        assert!(lens.hit(Point::new(100.0, 142.0), 2.0));
+        assert!(
+            !lens.hit(Point::new(132.0, 132.0), 2.0),
+            "the square's corner"
+        );
+    }
+
+    #[test]
+    fn a_drop_moves_by_its_centre() {
+        let mut lens = drop_at((10.0, 20.0), 5.0);
+        lens.translate(Vec2::new(3.0, -4.0));
+        assert!(
+            matches!(lens.shape, Shape::Lens { center, .. } if center == Point::new(13.0, 16.0))
+        );
+    }
+
+    #[test]
+    fn zoom_steps_by_half_in_the_wheel_direction_within_its_range() {
+        assert_eq!(step_lens_zoom(2.0, 1.0), 2.5);
+        assert_eq!(step_lens_zoom(2.0, -0.2), 1.5);
+        assert_eq!(step_lens_zoom(2.0, 0.0), 2.0);
+        assert_eq!(step_lens_zoom(4.0, 1.0), 4.0);
+        assert_eq!(step_lens_zoom(1.5, -3.0), 1.5);
+    }
+}
