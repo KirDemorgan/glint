@@ -10,6 +10,7 @@ use crate::GlassPane;
 use crate::text::{TextStyle, Typesetter};
 
 const MODE_BUTTON: (f64, f64) = (116.0, 48.0);
+const MODE_LABEL_PADDING: f64 = 10.0;
 const BAR_PADDING: f64 = 4.0;
 const BAR_GAP: f64 = 2.0;
 const BAR_RADIUS: f64 = 14.0;
@@ -245,21 +246,28 @@ pub(crate) fn layout(
         rect
     });
 
-    let bar_width = 4.0 * MODE_BUTTON.0 + 3.0 * BAR_GAP + 2.0 * BAR_PADDING;
-    let bar_height = MODE_BUTTON.1 + 2.0 * BAR_PADDING;
+    let button_width = text
+        .modes
+        .iter()
+        .map(|mode| text_setter.line(mode, SELECTED_LABEL_STYLE, s).size().width)
+        .fold(MODE_BUTTON.0 * s, |widest, label| {
+            widest.max(label + 2.0 * MODE_LABEL_PADDING * s)
+        });
+    let bar_width = 4.0 * button_width + (3.0 * BAR_GAP + 2.0 * BAR_PADDING) * s;
+    let bar_height = (MODE_BUTTON.1 + 2.0 * BAR_PADDING) * s;
     let group = centered(
         area,
-        hint.y0 - HINT_GAP * s - bar_height * s,
-        (bar_width + ESCAPE_GAP + ESCAPE_SIZE) * s,
-        bar_height * s,
+        hint.y0 - HINT_GAP * s - bar_height,
+        bar_width + (ESCAPE_GAP + ESCAPE_SIZE) * s,
+        bar_height,
     );
-    let bar = Rect::new(group.x0, group.y0, group.x0 + bar_width * s, group.y1).round();
+    let bar = Rect::new(group.x0, group.y0, group.x0 + bar_width, group.y1).round();
     let escape = Rect::new(group.x1 - ESCAPE_SIZE * s, group.y0, group.x1, group.y1).round();
     let modes = std::array::from_fn(|i| {
         #[expect(clippy::cast_precision_loss, reason = "four buttons")]
-        let x = bar.x0 + (BAR_PADDING + i as f64 * (MODE_BUTTON.0 + BAR_GAP)) * s;
+        let x = bar.x0 + BAR_PADDING * s + i as f64 * (button_width + BAR_GAP * s);
         let y = bar.y0 + BAR_PADDING * s;
-        Rect::new(x, y, x + MODE_BUTTON.0 * s, y + MODE_BUTTON.1 * s).round()
+        Rect::new(x, y, x + button_width, y + MODE_BUTTON.1 * s).round()
     });
 
     let label = text_setter
@@ -659,9 +667,14 @@ mod tests {
         assert!((left.bar.center().x + 960.0 + 32.0).abs() <= 1.0);
     }
 
+    fn russian_on((width, height): (u32, u32), scale: f64) -> PanelLayout {
+        let area = Rect::new(0.0, 0.0, f64::from(width), f64::from(height));
+        layout(&mut Typesetter::new(), area, scale, &PanelText::RUSSIAN)
+    }
+
     #[test]
     fn bar_and_hint_stack_at_the_bottom_centre_and_full_screen_sits_on_top() {
-        let layout = layout_on((1920, 1080), 1.0);
+        let layout = russian_on((1920, 1080), 1.0);
         assert_eq!(layout.hint.y1, 1080.0 - 16.0);
         assert_eq!(layout.hint.height(), 32.0);
         assert_eq!(layout.bar.y1, layout.hint.y0 - 8.0);
@@ -678,19 +691,56 @@ mod tests {
 
     #[test]
     fn mode_buttons_are_evenly_spaced_inside_the_bar() {
-        let layout = layout_on((1920, 1080), 1.0);
-        assert_eq!(layout.modes[0].x0, layout.bar.x0 + 4.0);
-        for pair in layout.modes.windows(2) {
-            assert_eq!(pair[1].x0 - pair[0].x1, 2.0);
-            assert_eq!(pair[0].size(), (116.0, 48.0).into());
+        for layout in [russian_on((1920, 1080), 1.0), layout_on((1920, 1080), 1.0)] {
+            assert_eq!(layout.modes[0].x0, layout.bar.x0 + 4.0);
+            for pair in layout.modes.windows(2) {
+                assert!((pair[1].x0 - pair[0].x1 - 2.0).abs() <= 1.0);
+                assert!((pair[1].width() - pair[0].width()).abs() <= 1.0);
+                assert_eq!(pair[0].height(), 48.0);
+            }
+            assert!((layout.modes[3].x1 - (layout.bar.x1 - 4.0)).abs() <= 1.0);
         }
-        assert_eq!(layout.modes[3].x1, layout.bar.x1 - 4.0);
+    }
+
+    #[test]
+    fn every_mode_label_fits_its_button() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for layout in [
+                russian_on((3840, 2160), scale),
+                layout_on((3840, 2160), scale),
+            ] {
+                let mut text_setter = Typesetter::new();
+                for (label, button) in layout.text.modes.iter().zip(layout.modes) {
+                    let width = text_setter
+                        .line(label, SELECTED_LABEL_STYLE, scale)
+                        .size()
+                        .width;
+                    assert!(
+                        width + 2.0 * MODE_LABEL_PADDING * scale <= button.width() + 1.0,
+                        "{label} at {scale}x"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn short_labels_keep_the_default_button_width() {
+        let layout = russian_on((1920, 1080), 1.0);
+        assert!(
+            layout
+                .modes
+                .iter()
+                .all(|mode| (mode.width() - 116.0).abs() < 0.5)
+        );
+        let english = layout_on((1920, 1080), 1.0);
+        assert!(english.modes[0].width() > 116.0);
     }
 
     #[test]
     fn layout_scales_with_the_monitor() {
-        let small = layout_on((1920, 1080), 1.0);
-        let large = layout_on((2880, 1620), 1.5);
+        let small = russian_on((1920, 1080), 1.0);
+        let large = russian_on((2880, 1620), 1.5);
         assert_eq!(large.bar.size(), (717.0, 84.0).into());
         assert_eq!(large.hint.y1, 1620.0 - 24.0);
         assert!(large.hint.width() > small.hint.width() * 1.4);
