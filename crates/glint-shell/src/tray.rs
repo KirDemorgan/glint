@@ -24,6 +24,7 @@ const HOST_CLASS: PCWSTR = w!("GlintHost");
 const TRAY_CALLBACK: u32 = WM_APP + 1;
 const WAKE: u32 = WM_APP + 2;
 pub(crate) const HOTKEY: u32 = WM_APP + 3;
+const QUIT: u32 = WM_APP + 4;
 const TRAY_ID: u32 = 1;
 const KEY_SELECT: u32 = NIN_SELECT | NINF_KEY;
 
@@ -42,6 +43,8 @@ pub enum ShellEvent {
     Hotkey(usize),
     /// The Windows accent colour or another appearance setting changed.
     AppearanceChanged,
+    /// An installer or uninstaller asked the running Glint to quit.
+    QuitRequested,
 }
 
 thread_local! {
@@ -80,6 +83,7 @@ pub(crate) fn classify(message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<S
         }
         WAKE => Some(ShellEvent::CaptureRequested),
         HOTKEY => Some(ShellEvent::Hotkey(wparam.0)),
+        QUIT => Some(ShellEvent::QuitRequested),
         WM_DWMCOLORIZATIONCOLORCHANGED | WM_SETTINGCHANGE => Some(ShellEvent::AppearanceChanged),
         _ if message == taskbar_created() && message != 0 => Some(ShellEvent::TaskbarRestarted),
         _ => None,
@@ -165,12 +169,24 @@ impl HostWindow {
     /// right on, since the running copy is the one that shows a window.
     #[must_use]
     pub fn wake_running_instance() -> bool {
-        // SAFETY: looks up a window by class and posts it a message.
-        unsafe {
-            let _ = AllowSetForegroundWindow(ASFW_ANY);
-            FindWindowW(HOST_CLASS, PCWSTR::null())
-                .is_ok_and(|hwnd| PostMessageW(Some(hwnd), WAKE, WPARAM(0), LPARAM(0)).is_ok())
-        }
+        // SAFETY: lets the running copy take the foreground this process was given.
+        let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+        post_to_running_instance(WAKE)
+    }
+
+    /// Asks an already running Glint to quit, as before replacing or removing its files.
+    /// Returns `false` when none is running.
+    #[must_use]
+    pub fn quit_running_instance() -> bool {
+        post_to_running_instance(QUIT)
+    }
+}
+
+fn post_to_running_instance(message: u32) -> bool {
+    // SAFETY: looks up a window by class and posts it a message.
+    unsafe {
+        FindWindowW(HOST_CLASS, PCWSTR::null())
+            .is_ok_and(|hwnd| PostMessageW(Some(hwnd), message, WPARAM(0), LPARAM(0)).is_ok())
     }
 }
 
@@ -353,6 +369,10 @@ mod tests {
         assert_eq!(
             classify(HOTKEY, WPARAM(2), LPARAM(0)),
             Some(ShellEvent::Hotkey(2))
+        );
+        assert_eq!(
+            classify(QUIT, WPARAM(0), LPARAM(0)),
+            Some(ShellEvent::QuitRequested)
         );
         assert_eq!(
             classify(WM_DWMCOLORIZATIONCOLORCHANGED, WPARAM(0), LPARAM(0)),

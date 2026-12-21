@@ -12,8 +12,8 @@ use glint_platform::{Language, Monitor, Point, Rect};
 use glint_preview::{Preview, PreviewAction};
 use glint_render::Gpu;
 use glint_shell::{
-    Autostart, BACKGROUND_FLAG, Flash, HostWindow, HotkeyHook, Icon, Settings, ShellEvent,
-    SingleInstance, TrayIcon,
+    Autostart, BACKGROUND_FLAG, Flash, HostWindow, HotkeyHook, Icon, Installation, Settings,
+    ShellEvent, SingleInstance, TrayIcon, UNINSTALL_FLAG, wants_install,
 };
 use menu::{Command, ShellText};
 use tracing_subscriber::EnvFilter;
@@ -22,8 +22,8 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetCursorPos, GetMessageW, KillTimer, MSG, PostQuitMessage, SetTimer,
-    TranslateMessage,
+    DispatchMessageW, GetCursorPos, GetMessageW, KillTimer, MB_ICONERROR, MSG, MessageBoxW,
+    PostQuitMessage, SetTimer, TranslateMessage,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -45,7 +45,18 @@ enum AppError {
 fn main() {
     init_logging();
     enable_per_monitor_dpi();
-    let background = std::env::args().any(|arg| arg == BACKGROUND_FLAG);
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == UNINSTALL_FLAG) {
+        report_setup(uninstall());
+        return;
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && wants_install(&exe, &args)
+    {
+        report_setup(install(&exe));
+        return;
+    }
+    let background = args.iter().any(|arg| arg == BACKGROUND_FLAG);
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         background,
@@ -181,6 +192,8 @@ impl App {
                     home.refresh();
                 }
             }
+            // SAFETY: ends this thread's message loop.
+            ShellEvent::QuitRequested => unsafe { PostQuitMessage(0) },
             ShellEvent::TaskbarRestarted => {
                 if let Err(error) = self.tray.show() {
                     tracing::warn!(%error, "could not restore the tray icon");
@@ -487,6 +500,60 @@ fn events_after_capture(events: Vec<ShellEvent>) -> Vec<ShellEvent> {
             )
         })
         .collect()
+}
+
+/// Installs this executable for the current user and starts the installed copy.
+fn install(exe: &std::path::Path) -> Result<(), AppError> {
+    let installation = Installation::for_user()?;
+    close_running_instance();
+    let installed = installation.install(exe, env!("CARGO_PKG_VERSION"))?;
+    tracing::info!(path = %installed.display(), "installed");
+    std::process::Command::new(&installed)
+        .spawn()
+        .map_err(glint_shell::ShellError::from)?;
+    Ok(())
+}
+
+/// Removes Glint for the current user, as Settings › Apps asks.
+fn uninstall() -> Result<(), AppError> {
+    let installation = Installation::for_user()?;
+    close_running_instance();
+    Autostart::glint().disable()?;
+    installation.uninstall()?;
+    glint_shell::remove_folder_after_exit(&installation.folder)?;
+    tracing::info!("uninstalled");
+    Ok(())
+}
+
+/// Asks a running Glint to quit and waits a little for it to let go of its files.
+fn close_running_instance() {
+    if !HostWindow::quit_running_instance() {
+        return;
+    }
+    for _ in 0..50 {
+        if matches!(SingleInstance::claim("Glint"), Ok(Some(_))) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    tracing::warn!("the running Glint did not quit in time");
+}
+
+/// Setup has no window of its own, so a failure is shown in a message box.
+fn report_setup(result: Result<(), AppError>) {
+    if let Err(error) = result {
+        tracing::error!(%error, "setup failed");
+        let message = format!("Glint: {error}");
+        // SAFETY: a plain modal message with no owner window.
+        unsafe {
+            MessageBoxW(
+                None,
+                &windows::core::HSTRING::from(message),
+                windows::core::w!("Glint"),
+                MB_ICONERROR,
+            );
+        }
+    }
 }
 
 /// Builds Glint's colours from the Windows accent the user has now.

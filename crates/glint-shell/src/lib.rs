@@ -8,6 +8,7 @@ mod hook;
 mod hotkey;
 mod icon;
 mod icon_art;
+mod install;
 mod instance;
 mod settings;
 mod tray;
@@ -18,6 +19,9 @@ pub use feedback::{FLASH_TIME, Flash, flash_opacity, play_shutter, shutter_sound
 pub use hook::HotkeyHook;
 pub use hotkey::{Hotkey, HotkeyError, Modifiers};
 pub use icon::{Icon, app_icon_pixels, set_window_icons};
+pub use install::{
+    INSTALL_FLAG, Installation, UNINSTALL_FLAG, remove_folder_after_exit, wants_install,
+};
 pub use instance::SingleInstance;
 pub use settings::Settings;
 pub use tray::{HostWindow, MenuEntry, ShellEvent, TrayIcon, show_menu};
