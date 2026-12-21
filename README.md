@@ -1,17 +1,95 @@
-# Glint
+<p align="center">
+  <img src="docs/media/banner.png" alt="Glint" width="100%">
+</p>
 
-Screenshot tool for Windows 11, written in Rust and rendered on the GPU.
+Glint is a screenshot tool for Windows 11. Press a key, pick a region or a window, and the
+capture lands on the clipboard and in your Screenshots folder. Mark it up in the editor if you
+need to. Glint is written in Rust, and the interface is drawn on the GPU.
 
-Work in progress.
+<p align="center">
+  <img src="docs/media/demo.gif" alt="Capturing a region, marking it up and finding it in the preview card" width="100%">
+</p>
 
-## Building
+## What it does
+
+**Capture.** PrintScreen freezes the screen and opens the overlay. Drag to select a region, click
+a window to take all of it, or press the button at the top to take the whole screen. A window is
+captured straight from the compositor, so whatever overlaps it stays out of the shot. Hold Ctrl
+for a magnifier that shows the colour under the pointer, then press C to copy it.
+
+<img src="docs/media/overlay.png" alt="The capture overlay over a desktop">
+
+**Mark it up.** The editor has arrows, lines, rectangles, ellipses, a highlighter, freehand
+drawing, text, numbered steps, a magnifying lens, a spotlight that dims everything around one
+spot, pixelation and solid redaction for anything private, and cropping. Each tool has a
+one-letter shortcut, and keys 1–8 pick the colour. A finished shot can sit on a gradient
+backdrop with padding, rounded corners and a shadow.
+
+<img src="docs/media/editor.png" alt="A screenshot with arrows, numbered steps, a highlight and pixelated text on a gradient backdrop">
+
+**Keep going.** After a capture, a small card appears in the corner. Drag it into a chat or a
+document, click it to open the editor, or ignore it and it goes away by itself.
+
+<img src="docs/media/preview-card.png" alt="The preview card in the bottom-right corner of the desktop">
+
+**Settings.** Left-click the tray icon to open the main window: a capture button, your latest
+screenshots, and every setting on one screen. You can change the shortcut there, turn the
+clipboard, the Screenshots folder, the card, the flash and the shutter sound on or off, and
+start Glint with Windows. The accent colour follows your Windows accent.
+
+<p align="center">
+  <img src="docs/media/home.png" alt="The main window with recent screenshots and settings" width="420">
+</p>
+
+## Install
+
+Glint is one executable and needs no administrator rights.
+
+```powershell
+.\glint.exe --install
+```
+
+This copies Glint to `%LOCALAPPDATA%\Programs\Glint`, adds it to the Start menu and to
+**Settings › Apps**, and starts it. A copy of the file renamed to `GlintSetup.exe` installs
+itself when you double-click it. To remove Glint, use **Settings › Apps**, or run
+`glint.exe --uninstall`.
+
+Logs are written to `%LOCALAPPDATA%\Glint\glint.log`.
+
+## Build
+
+You need Windows 11, Rust 1.90 or newer with the MSVC toolchain, and the Visual Studio Build
+Tools with the Windows SDK.
 
 ```powershell
 cargo build --release
 ```
 
-Requires Windows 11 and a stable Rust toolchain.
+The executable ends up in `target\release\glint.exe`. Run the tests with `cargo test --workspace`.
+Some of them open real windows and render on the GPU, so run them on a desktop session.
+
+The crates under `crates/` follow the path a capture takes:
+
+| Crate | Role |
+|---|---|
+| `glint-platform` | monitors, windows, DPI, focus and the Windows accent |
+| `glint-capture` | freezing the screen and capturing single windows |
+| `glint-overlay` | the selection overlay |
+| `glint-render` | GPU rendering with wgpu and vello, text, theme |
+| `glint-editor` | the editor and its tools |
+| `glint-preview` | the preview card |
+| `glint-output` | clipboard and the Screenshots folder |
+| `glint-home` | the main window |
+| `glint-shell` | tray, hotkeys, settings, autostart, installer |
+| `glint-app` | the `glint` executable that ties them together |
+
+The pictures in this README are made by the project itself: the overlay, editor and card come
+from the examples in `glint-render` and `glint-editor`, and the main window from
+`glint-home/examples/home_preview.rs`. They are drawn over a made-up desktop from
+`docs/media/source`.
 
 ## License
 
-[GPL-3.0-or-later](LICENSE)
+Glint is licensed under [GPL-3.0-or-later](LICENSE). It includes the
+[Nunito](https://github.com/googlefonts/nunito) typeface, which is licensed under the
+[SIL Open Font License 1.1](crates/glint-render/fonts/Nunito-OFL.txt).
