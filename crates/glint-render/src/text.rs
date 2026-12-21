@@ -5,7 +5,10 @@ use vello::kurbo::{Affine, Point, Size, Stroke};
 use vello::peniko::{Color, Fill};
 use vello::{Glyph, Scene};
 
-const FONT_STACK: &str = "\"Segoe UI Variable Text\", \"Segoe UI\", sans-serif";
+/// Glint's own face: Nunito, soft and rounded, with Cyrillic, built into the app under the
+/// SIL Open Font License (`fonts/Nunito-OFL.txt`). System faces cover anything it lacks.
+const NUNITO: &[u8] = include_bytes!("../fonts/Nunito.ttf");
+const FONT_STACK: &str = "Nunito, \"Segoe UI Variable Text\", \"Segoe UI\", sans-serif";
 
 /// How a run of text is set, in logical points.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -125,8 +128,13 @@ impl Default for Typesetter {
 impl Typesetter {
     #[must_use]
     pub fn new() -> Self {
+        let mut fonts = FontContext::new();
+        fonts.collection.register_fonts(
+            parley::fontique::Blob::new(std::sync::Arc::new(NUNITO)),
+            None,
+        );
         Self {
-            fonts: FontContext::new(),
+            fonts,
             layouts: LayoutContext::new(),
         }
     }
@@ -153,6 +161,34 @@ impl Typesetter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_is_set_in_the_built_in_face_latin_and_cyrillic_alike() {
+        let mut text = Typesetter::new();
+        for sample in ["Screenshot", "Сделать снимок"] {
+            let line = text.line(
+                sample,
+                TextStyle {
+                    size: 13.0,
+                    weight: FontWeight::MEDIUM,
+                    tabular: false,
+                },
+                1.0,
+            );
+            for row in line.layout.lines() {
+                for item in row.items() {
+                    let PositionedLayoutItem::GlyphRun(run) = item else {
+                        continue;
+                    };
+                    assert_eq!(
+                        run.run().font().data.as_ref().len(),
+                        NUNITO.len(),
+                        "{sample}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn small_text_is_thickened_more_than_large_text() {
