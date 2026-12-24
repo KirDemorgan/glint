@@ -15,6 +15,7 @@ glint-capture = { path = "crates/glint-capture" }
 glint-editor = { path = "crates/glint-editor" }
 glint-home = { path = "crates/glint-home" }
 glint-motion = { path = "crates/glint-motion" }
+glint-ocr = { path = "crates/glint-ocr" }
 glint-output = { path = "crates/glint-output" }
 glint-overlay = { path = "crates/glint-overlay" }
 glint-platform = { path = "crates/glint-platform" }

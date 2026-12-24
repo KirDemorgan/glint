@@ -1,11 +1,12 @@
 use std::cell::RefCell;
 
 use glint_platform::Point;
+use glint_render::CaptureMode;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_C, VK_CONTROL, VK_ESCAPE, VK_MENU,
-    VK_RETURN, VK_SHIFT, VK_SPACE,
+    GetKeyState, ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_0, VK_C, VK_CONTROL, VK_ESCAPE,
+    VK_MENU, VK_NUMPAD0, VK_RETURN, VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SYSKEYDOWN,
@@ -26,6 +27,8 @@ pub(crate) enum Input {
     Cancel,
     /// Copy the colour under the loupe.
     CopyColor,
+    /// The number key of a capture mode.
+    Mode(CaptureMode),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +40,7 @@ enum Kind {
     Confirm,
     Cancel,
     CopyColor,
+    Mode(CaptureMode),
 }
 
 thread_local! {
@@ -69,6 +73,7 @@ pub(crate) fn handle_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: L
         Kind::Confirm => Input::Confirm,
         Kind::Cancel => Input::Cancel,
         Kind::CopyColor => Input::CopyColor,
+        Kind::Mode(mode) => Input::Mode(mode),
     };
     QUEUE.with_borrow_mut(|queue| queue.push(input));
     true
@@ -97,8 +102,17 @@ fn classify(message: u32, wparam: WPARAM) -> Option<Kind> {
         WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP if is_modifier(key) => {
             Some(Kind::ModifiersChanged)
         }
+        WM_KEYDOWN => numbered_mode(key).map(Kind::Mode),
         _ => None,
     }
+}
+
+/// The capture mode a number key chooses, on the main row or the keypad.
+fn numbered_mode(key: VIRTUAL_KEY) -> Option<CaptureMode> {
+    [VK_0, VK_NUMPAD0]
+        .iter()
+        .filter_map(|zero| key.0.checked_sub(zero.0))
+        .find_map(|number| CaptureMode::from_number(usize::from(number)))
 }
 
 /// Client coordinates packed in `lparam`, converted to virtual-desktop coordinates.
@@ -171,6 +185,17 @@ mod tests {
             for message in [WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP] {
                 assert_eq!(classify(message, key(code)), Some(Kind::ModifiersChanged));
             }
+        }
+    }
+
+    #[test]
+    fn number_keys_choose_the_mode() {
+        for zero in [VK_0, VK_NUMPAD0] {
+            let press = |number: u16| classify(WM_KEYDOWN, key(VIRTUAL_KEY(zero.0 + number)));
+            assert_eq!(press(1), Some(Kind::Mode(CaptureMode::Screenshot)));
+            assert_eq!(press(3), Some(Kind::Mode(CaptureMode::Text)));
+            assert_eq!(press(0), None);
+            assert_eq!(press(5), None);
         }
     }
 

@@ -1,12 +1,12 @@
 use glint_capture::freeze_monitors;
 use glint_overlay::{Outcome, Overlay, OverlayError, Renderers, SelectionSession};
 use glint_platform::{Point, Rect, enumerate_monitors, snapshot_windows};
-use glint_render::Gpu;
+use glint_render::{CaptureMode, Gpu};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_3, VK_ESCAPE, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::{
     PostMessageW, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP,
 };
@@ -79,6 +79,8 @@ fn overlay_covers_every_monitor_and_turns_input_into_outcomes() {
         Outcome::Region(Rect::new(100, 120, 300, 250).translated(origin.x, origin.y))
     );
 
+    assert_eq!(overlay.mode(), CaptureMode::Screenshot);
+    post(first, WM_KEYDOWN, usize::from(VK_3.0), (0, 0));
     post(first, WM_LBUTTONDOWN, 0, (400, 400));
     post(first, WM_MOUSEMOVE, 0, (500, 480));
     post(first, WM_KEYDOWN, usize::from(VK_RETURN.0), (0, 0));
@@ -86,6 +88,7 @@ fn overlay_covers_every_monitor_and_turns_input_into_outcomes() {
         overlay.run(&gpu, &mut renderers, &mut session).unwrap(),
         Outcome::Region(Rect::new(400, 400, 500, 480).translated(origin.x, origin.y))
     );
+    assert_eq!(overlay.mode(), CaptureMode::Text);
 
     drop(overlay);
     let after = snapshot_windows(None).unwrap();

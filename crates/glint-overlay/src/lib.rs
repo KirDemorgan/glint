@@ -11,8 +11,8 @@ use std::time::Instant;
 use glint_capture::Frame;
 use glint_platform::{Monitor, Point, WindowId};
 use glint_render::{
-    Chrome, ChromeHighlight, ChromeRenderer, FrozenFrame, FrozenFrameRenderer, Gpu, Loupe,
-    PanelText, PanelsView,
+    CaptureMode, Chrome, ChromeHighlight, ChromeRenderer, FrozenFrame, FrozenFrameRenderer, Gpu,
+    Loupe, PanelText, PanelsView,
 };
 use vello::kurbo;
 use windows::Win32::Graphics::Dwm::DwmFlush;
@@ -206,6 +206,12 @@ impl<'a> Overlay<'a> {
             .collect()
     }
 
+    /// What the user wants from the capture, as chosen in the panels.
+    #[must_use]
+    pub fn mode(&self) -> CaptureMode {
+        self.panels.mode()
+    }
+
     /// Runs the interaction until the user picks a window or a region, or cancels.
     pub fn run(
         &mut self,
@@ -371,6 +377,10 @@ fn apply(session: &mut SelectionSession, panels: &mut PanelState, event: Input) 
         }
         Input::Cancel => Some(Outcome::Cancelled),
         Input::CopyColor => None,
+        Input::Mode(mode) => {
+            panels.choose(mode);
+            None
+        }
     };
     panels.set_dragging(session.is_dragging());
     outcome

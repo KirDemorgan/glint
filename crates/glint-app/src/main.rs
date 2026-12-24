@@ -10,7 +10,7 @@ use glint_home::{HomeEvent, HomeText, HomeWindow};
 use glint_overlay::{Outcome, Overlay, Renderers, SelectionSession};
 use glint_platform::{Language, Monitor, Point, Rect};
 use glint_preview::{Preview, PreviewAction};
-use glint_render::Gpu;
+use glint_render::{CaptureMode, Gpu};
 use glint_shell::{
     Autostart, BACKGROUND_FLAG, Flash, HostWindow, HotkeyHook, Icon, Installation, Settings,
     ShellEvent, SingleInstance, TrayIcon, UNINSTALL_FLAG, wants_install,
@@ -38,6 +38,8 @@ enum AppError {
     Overlay(#[from] glint_overlay::OverlayError),
     #[error(transparent)]
     Output(#[from] glint_output::OutputError),
+    #[error(transparent)]
+    Ocr(#[from] glint_ocr::OcrError),
     #[error(transparent)]
     Shell(#[from] glint_shell::ShellError),
 }
@@ -212,7 +214,8 @@ impl App {
     fn capture_and_deliver(&mut self) {
         self.preview = None;
         match capture(&self.gpu, &mut self.renderers) {
-            Ok(Some(image)) => {
+            Ok(Some((image, CaptureMode::Text))) => self.copy_text_from(&image),
+            Ok(Some((image, _))) => {
                 self.signal_capture(&image);
                 match deliver(&image, &self.settings) {
                     Ok(path) if self.settings.show_preview => self.show_preview(&image, &path),
@@ -222,6 +225,39 @@ impl App {
             }
             Ok(None) => tracing::info!("capture cancelled"),
             Err(error) => tracing::error!(%error, "capture failed"),
+        }
+    }
+
+    /// Copies the text in `image` and shows how it begins, since there is no picture to look at.
+    fn copy_text_from(&mut self, image: &Frame) {
+        let started = Instant::now();
+        let copied = glint_ocr::recognize(image)
+            .map_err(AppError::from)
+            .and_then(|text| {
+                if !text.is_empty() {
+                    glint_output::copy_text(&text)?;
+                }
+                Ok(text)
+            });
+        match copied {
+            Ok(text) if text.is_empty() => {
+                self.tray.notify(self.text.no_text, self.text.no_text_hint);
+            }
+            Ok(text) => {
+                tracing::info!(letters = text.chars().count(), elapsed = ?started.elapsed(), "text copied");
+                self.signal_capture(image);
+                self.tray.notify(self.text.text_copied, &excerpt(&text));
+            }
+            Err(error) => {
+                tracing::error!(%error, "could not copy the text");
+                let reason = match error {
+                    AppError::Ocr(glint_ocr::OcrError::NoLanguage) => {
+                        self.text.no_text_language.to_owned()
+                    }
+                    other => other.to_string(),
+                };
+                self.tray.notify(self.text.text_failed, &reason);
+            }
         }
     }
 
@@ -667,6 +703,16 @@ fn clear_scratch_folder() {
     }
 }
 
+/// The beginning of a longer text on one line, for a notification.
+fn excerpt(text: &str) -> String {
+    const LETTERS: usize = 120;
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(LETTERS) {
+        Some((end, _)) => format!("{}…", line[..end].trim_end()),
+        None => line,
+    }
+}
+
 /// The pixels the user picked, cut from the frozen frames and trimmed to the desktop.
 fn picked_image(outcome: Outcome, frames: &[Frame]) -> Option<Frame> {
     let region = match outcome {
@@ -680,7 +726,8 @@ fn picked_image(outcome: Outcome, frames: &[Frame]) -> Option<Frame> {
     glint_capture::compose(frames, region.intersection(desktop)?)
 }
 
-fn capture(gpu: &Gpu, renderers: &mut Renderers) -> Result<Option<Frame>, AppError> {
+/// Lets the user pick a part of the screen and what to do with it.
+fn capture(gpu: &Gpu, renderers: &mut Renderers) -> Result<Option<(Frame, CaptureMode)>, AppError> {
     let started = Instant::now();
     let monitors = glint_platform::enumerate_monitors()?;
     let frames = glint_capture::freeze_monitors(&monitors)?;
@@ -694,8 +741,9 @@ fn capture(gpu: &Gpu, renderers: &mut Renderers) -> Result<Option<Frame>, AppErr
     overlay.focus_at(cursor);
     tracing::info!(elapsed = ?started.elapsed(), "overlay shown");
     let outcome = overlay.run(gpu, renderers, &mut session)?;
+    let mode = overlay.mode();
     drop(overlay);
-    tracing::info!(?outcome, "selection made");
+    tracing::info!(?outcome, ?mode, "selection made");
     if let Outcome::Window { id, frame } = outcome {
         match glint_capture::capture_window(id, frame) {
             Ok(image) => {
@@ -704,14 +752,14 @@ fn capture(gpu: &Gpu, renderers: &mut Renderers) -> Result<Option<Frame>, AppErr
                     height = image.height,
                     "window captured whole"
                 );
-                return Ok(Some(image));
+                return Ok(Some((image, mode)));
             }
             Err(error) => {
                 tracing::warn!(%error, "window capture failed; cutting it from the frozen screen");
             }
         }
     }
-    Ok(picked_image(outcome, &frames))
+    Ok(picked_image(outcome, &frames).map(|image| (image, mode)))
 }
 
 fn cursor_position() -> Point {
@@ -849,6 +897,15 @@ mod tests {
                 ShellEvent::TrayMenu { x: 1, y: 2 }
             ]
         );
+    }
+
+    #[test]
+    fn a_notification_shows_only_the_beginning_of_a_long_text() {
+        assert_eq!(excerpt("one\r\n  two"), "one two");
+        let long = "слово ".repeat(40);
+        let shown = excerpt(&long);
+        assert!(shown.ends_with("слово…"), "{shown}");
+        assert_eq!(shown.chars().count(), 120);
     }
 
     #[test]

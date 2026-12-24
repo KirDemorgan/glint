@@ -32,6 +32,11 @@ pub struct ShellText {
     pub quit: &'static str,
     pub tooltip_suffix: &'static str,
     pub hotkey_failed_title: &'static str,
+    pub text_copied: &'static str,
+    pub no_text: &'static str,
+    pub no_text_hint: &'static str,
+    pub text_failed: &'static str,
+    pub no_text_language: &'static str,
 }
 
 impl ShellText {
@@ -42,6 +47,11 @@ impl ShellText {
         quit: "Quit Glint",
         tooltip_suffix: "to take a screenshot",
         hotkey_failed_title: "The screenshot shortcut is not available",
+        text_copied: "Text copied",
+        no_text: "No text found",
+        no_text_hint: "Try selecting a larger area around it",
+        text_failed: "The text could not be read",
+        no_text_language: "Add a language with text recognition in Settings › Time & language",
     };
 
     pub const RUSSIAN: Self = Self {
@@ -51,6 +61,11 @@ impl ShellText {
         quit: "Выйти из Glint",
         tooltip_suffix: "— сделать снимок",
         hotkey_failed_title: "Клавиша снимка недоступна",
+        text_copied: "Текст скопирован",
+        no_text: "Текст не найден",
+        no_text_hint: "Попробуйте выделить область побольше",
+        text_failed: "Не удалось прочитать текст",
+        no_text_language: "Добавьте язык с распознаванием текста: Параметры › Время и язык",
     };
 
     pub fn for_language(language: Language) -> &'static Self {

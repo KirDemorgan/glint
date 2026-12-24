@@ -16,6 +16,7 @@ path = "src/main.rs"
 glint-capture.workspace = true
 glint-editor.workspace = true
 glint-home.workspace = true
+glint-ocr.workspace = true
 glint-output.workspace = true
 glint-overlay.workspace = true
 glint-platform.workspace = true

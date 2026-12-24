@@ -84,7 +84,13 @@ impl CaptureMode {
     /// Modes that are not built yet are shown, but cannot be chosen.
     #[must_use]
     pub fn is_available(self) -> bool {
-        self == Self::Screenshot
+        matches!(self, Self::Screenshot | Self::Text)
+    }
+
+    /// The mode with this number on its button, counted from 1.
+    #[must_use]
+    pub fn from_number(number: usize) -> Option<Self> {
+        Self::ALL.get(number.checked_sub(1)?).copied()
     }
 
     fn index(self) -> usize {
@@ -795,12 +801,20 @@ mod tests {
     }
 
     #[test]
-    fn only_screenshots_are_available_for_now() {
+    fn screenshots_and_text_are_available_for_now() {
         let available: Vec<_> = CaptureMode::ALL
             .into_iter()
             .filter(|mode| mode.is_available())
             .collect();
-        assert_eq!(available, [CaptureMode::Screenshot]);
+        assert_eq!(available, [CaptureMode::Screenshot, CaptureMode::Text]);
+    }
+
+    #[test]
+    fn modes_are_numbered_from_one() {
+        assert_eq!(CaptureMode::from_number(1), Some(CaptureMode::Screenshot));
+        assert_eq!(CaptureMode::from_number(3), Some(CaptureMode::Text));
+        assert_eq!(CaptureMode::from_number(0), None);
+        assert_eq!(CaptureMode::from_number(5), None);
         assert_eq!(CaptureMode::ColorPicker.index(), 3);
     }
 }

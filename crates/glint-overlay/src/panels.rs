@@ -24,6 +24,7 @@ pub(crate) struct PanelState {
     active: usize,
     hovered: Option<PanelControl>,
     pressed: Option<PanelControl>,
+    mode: CaptureMode,
     opacity: Tween,
 }
 
@@ -34,6 +35,7 @@ impl PanelState {
             active: 0,
             hovered: None,
             pressed: None,
+            mode: CaptureMode::Screenshot,
             opacity: Tween::resting(1.0),
         };
         if let Some(pointer) = pointer {
@@ -84,7 +86,22 @@ impl PanelState {
         match pressed {
             PanelControl::Escape => Some(PanelAction::Cancel),
             PanelControl::FullScreen => Some(PanelAction::FullScreen(self.active_bounds())),
-            PanelControl::Mode(_) => None,
+            PanelControl::Mode(mode) => {
+                self.choose(mode);
+                None
+            }
+        }
+    }
+
+    /// What the capture will be used for.
+    pub(crate) fn mode(&self) -> CaptureMode {
+        self.mode
+    }
+
+    /// Switches to `mode`, unless it is not built yet.
+    pub(crate) fn choose(&mut self, mode: CaptureMode) {
+        if mode.is_available() {
+            self.mode = mode;
         }
     }
 
@@ -118,7 +135,7 @@ impl PanelState {
         let opacity = self.visible_opacity(index)?;
         Some(PanelsView {
             layout: self.screens[index].1.clone(),
-            selected: CaptureMode::Screenshot,
+            selected: self.mode,
             hovered: self.hovered,
             opacity,
         })
@@ -248,14 +265,30 @@ mod tests {
     }
 
     #[test]
-    fn presses_on_the_plate_are_swallowed_and_modes_do_nothing_yet() {
+    fn presses_on_the_plate_are_swallowed() {
         let mut panels = state(on_primary(5, 5));
         assert!(panels.press(on_primary(203, 1020)), "gap between buttons");
         assert_eq!(panels.release(on_primary(203, 1020)), None);
-        assert!(panels.press(on_primary(150, 1020)));
-        assert_eq!(panels.release(on_primary(150, 1020)), None);
         assert!(!panels.press(on_primary(800, 500)));
         assert_eq!(panels.release(on_primary(800, 500)), None);
+    }
+
+    #[test]
+    fn clicking_a_mode_that_is_built_chooses_it() {
+        let mut panels = state(on_primary(5, 5));
+        assert_eq!(panels.mode(), CaptureMode::Screenshot);
+        for (x, mode) in [
+            (358, CaptureMode::Text),
+            (256, CaptureMode::Text),
+            (460, CaptureMode::Text),
+            (150, CaptureMode::Screenshot),
+        ] {
+            assert!(panels.press(on_primary(x, 1020)));
+            assert_eq!(panels.release(on_primary(x, 1020)), None);
+            assert_eq!(panels.mode(), mode, "after a click at {x}");
+        }
+        panels.choose(CaptureMode::Text);
+        assert_eq!(panels.view(1).unwrap().selected, CaptureMode::Text);
     }
 
     #[test]

@@ -273,6 +273,7 @@ dependencies = [
  "glint-capture",
  "glint-editor",
  "glint-home",
+ "glint-ocr",
  "glint-output",
  "glint-overlay",
  "glint-platform",
@@ -333,6 +334,21 @@ dependencies = [
 [[package]]
 name = "glint-motion"
 version = "0.1.0"
+
+[[package]]
+name = "glint-ocr"
+version = "0.1.0"
+dependencies = [
+ "glint-capture",
+ "glint-platform",
+ "glint-render",
+ "image",
+ "parley",
+ "thiserror",
+ "tracing",
+ "vello",
+ "windows 0.101.0",
+]
 
 [[package]]
 name = "glint-output"
