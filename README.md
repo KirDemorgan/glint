@@ -19,6 +19,11 @@ for a magnifier that shows the colour under the pointer, then press C to copy it
 
 <img src="docs/media/overlay.png" alt="The capture overlay over a desktop">
 
+**Copy text.** Press 3 in the overlay, or click its button, then pick a region, a window or the
+whole screen: the text in it lands on the clipboard. Windows' own recognizers read it on your
+computer, in the languages you have installed. Text that mixes Russian and English comes out in
+both alphabets.
+
 **Mark it up.** The editor has arrows, lines, rectangles, ellipses, a highlighter, freehand
 drawing, text, numbered steps, a magnifying lens, a spotlight that dims everything around one
 spot, pixelation and solid redaction for anything private, and cropping. Each tool has a
@@ -35,7 +40,7 @@ document, click it to open the editor, or ignore it and it goes away by itself.
 **Settings.** Left-click the tray icon to open the main window: a capture button, your latest
 screenshots, and every setting on one screen. You can change the shortcut there, turn the
 clipboard, the Screenshots folder, the card, the flash and the shutter sound on or off, and
-start Glint with Windows. The accent colour follows your Windows accent.
+start Glint with Windows or check for updates. The accent colour follows your Windows accent.
 
 <p align="center">
   <img src="docs/media/home.png" alt="The main window with recent screenshots and settings" width="420">
@@ -50,8 +55,13 @@ The file is not code-signed yet, so Windows SmartScreen may warn about an unknow
 choose **More info**, then **Run anyway**.
 
 Setup copies Glint to `%LOCALAPPDATA%\Programs\Glint`, adds it to the Start menu and to
-**Settings › Apps**, and starts it. To update, run a newer `GlintSetup.exe`. To remove Glint, use
-**Settings › Apps**.
+**Settings › Apps**, and starts it. To remove Glint, use **Settings › Apps**.
+
+Once a day Glint asks GitHub whether there is a newer release and offers to install it. It
+downloads the setup file only when you agree, and checks it against the published checksum. That
+is the only time Glint goes online, and you can turn it off in the main window.
+
+For scripts, `GlintSetup.exe --silent` installs without showing any window.
 
 Logs are written to `%LOCALAPPDATA%\Glint\glint.log`.
 
@@ -78,9 +88,10 @@ The crates under `crates/` follow the path a capture takes:
 | `glint-render` | GPU rendering with wgpu and vello, text, theme |
 | `glint-editor` | the editor and its tools |
 | `glint-preview` | the preview card |
+| `glint-ocr` | reading the text in a capture |
 | `glint-output` | clipboard and the Screenshots folder |
 | `glint-home` | the main window |
-| `glint-shell` | tray, hotkeys, settings, autostart, installer |
+| `glint-shell` | tray, hotkeys, settings, autostart, installer, updates |
 | `glint-app` | the `glint` executable that ties them together |
 
 The pictures in this README are made by the project itself: the overlay, editor and card come
