@@ -285,7 +285,10 @@ mod tests {
             ReleaseStgMedium(&raw mut medium);
             String::from_utf16_lossy(&name[..length])
         };
-        assert_eq!(Path::new(&dropped), path);
+        assert_eq!(
+            Path::new(&dropped).canonicalize().unwrap(),
+            path.canonicalize().unwrap()
+        );
         let picture = DragImage {
             width: 3,
             height: 2,
