@@ -8,10 +8,11 @@ const SECTION_GAP: f64 = 22.0;
 const LABEL_HEIGHT: f64 = 22.0;
 const RECENT_HEIGHT: f64 = 92.0;
 const RECENT_GAP: f64 = 10.0;
-const ROW_HEIGHT: f64 = 46.0;
+const ROW_HEIGHT: f64 = 40.0;
 const SWITCH: (f64, f64) = (38.0, 22.0);
 const FIELD: (f64, f64) = (148.0, 28.0);
 const BUTTON: (f64, f64) = (92.0, 28.0);
+const UPDATE: (f64, f64) = (150.0, 26.0);
 
 /// How many recent screenshots the window shows.
 pub const RECENT_COUNT: usize = 3;
@@ -25,6 +26,7 @@ pub enum Switch {
     Preview,
     Flash,
     Sound,
+    Updates,
 }
 
 /// One row of the settings group, top to bottom.
@@ -36,7 +38,7 @@ pub enum Row {
 }
 
 impl Row {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Hotkey,
         Self::Switch(Switch::Autostart),
         Self::Switch(Switch::Clipboard),
@@ -44,6 +46,7 @@ impl Row {
         Self::Switch(Switch::Preview),
         Self::Switch(Switch::Flash),
         Self::Switch(Switch::Sound),
+        Self::Switch(Switch::Updates),
         Self::Folder,
     ];
 }
@@ -53,6 +56,8 @@ impl Row {
 pub enum Control {
     Capture,
     Recent(usize),
+    /// The button that installs a newer version, while there is one.
+    Update,
     /// The row's control on the right: hotkey field, switch or folder button.
     Row(Row),
 }
@@ -66,6 +71,7 @@ pub struct Layout {
     pub recent_label: Point,
     pub recents: [Rect; RECENT_COUNT],
     pub settings_label: Point,
+    pub update: Rect,
     pub group: Rect,
     /// Each row's band and the control at its right end.
     pub rows: Vec<(Row, Rect, Rect)>,
@@ -89,6 +95,12 @@ impl Layout {
         });
         y += RECENT_HEIGHT * s + SECTION_GAP * s;
         let settings_label = Point::new(left, y);
+        let update = Rect::new(
+            left + inner - UPDATE.0 * s,
+            y - 11.0 * s,
+            left + inner,
+            y + (UPDATE.1 - 11.0) * s,
+        );
         y += LABEL_HEIGHT * s;
         let group_top = y;
         let right = left + inner - 14.0 * s;
@@ -115,14 +127,19 @@ impl Layout {
             recent_label,
             recents,
             settings_label,
+            update,
             group,
             rows,
         }
     }
 
-    /// The control under `point`; recents only count when there is a screenshot in them.
+    /// The control under `point`; recents only count when there is a screenshot in them, and
+    /// the update button only when `has_update`.
     #[must_use]
-    pub fn hit(&self, point: Point, recent_count: usize) -> Option<Control> {
+    pub fn hit(&self, point: Point, recent_count: usize, has_update: bool) -> Option<Control> {
+        if has_update && self.update.contains(point) {
+            return Some(Control::Update);
+        }
         if self.hero.contains(point) {
             return Some(Control::Capture);
         }
@@ -153,7 +170,7 @@ mod tests {
         assert_eq!(layout.hero, Rect::new(20.0, 20.0, 460.0, 104.0));
         assert!(layout.recents[0].y0 > layout.recent_label.y);
         assert!(layout.group.y0 > layout.recents[0].y1);
-        assert_eq!(layout.rows.len(), 8);
+        assert_eq!(layout.rows.len(), 9);
         assert_eq!(layout.size.1, layout.group.y1 + 20.0);
         assert!(
             (layout.recents[2].x1 - 460.0).abs() < 1e-9,
@@ -174,31 +191,48 @@ mod tests {
     #[test]
     fn clicks_find_the_hero_recents_and_rows() {
         let layout = Layout::new(1.0);
-        assert_eq!(layout.hit(layout.hero.center(), 0), Some(Control::Capture));
         assert_eq!(
-            layout.hit(layout.recents[1].center(), 3),
+            layout.hit(layout.hero.center(), 0, false),
+            Some(Control::Capture)
+        );
+        assert_eq!(
+            layout.hit(layout.recents[1].center(), 3, false),
             Some(Control::Recent(1))
         );
         assert_eq!(
-            layout.hit(layout.recents[1].center(), 1),
+            layout.hit(layout.recents[1].center(), 1, false),
             None,
             "an empty slot"
         );
         let (_, flash_band, _) = layout.rows[5];
         assert_eq!(
-            layout.hit(Point::new(flash_band.x0 + 30.0, flash_band.center().y), 0),
+            layout.hit(
+                Point::new(flash_band.x0 + 30.0, flash_band.center().y),
+                0,
+                false
+            ),
             Some(Control::Row(Row::Switch(Switch::Flash))),
             "a switch row toggles anywhere along it"
         );
         let (_, hotkey_band, hotkey_field) = layout.rows[0];
         assert_eq!(
-            layout.hit(Point::new(hotkey_band.x0 + 30.0, hotkey_band.center().y), 0),
+            layout.hit(
+                Point::new(hotkey_band.x0 + 30.0, hotkey_band.center().y),
+                0,
+                false
+            ),
             None
         );
         assert_eq!(
-            layout.hit(hotkey_field.center(), 0),
+            layout.hit(hotkey_field.center(), 0, false),
             Some(Control::Row(Row::Hotkey))
         );
-        assert_eq!(layout.hit(Point::new(1.0, 1.0), 0), None);
+        assert_eq!(
+            layout.hit(layout.update.center(), 0, true),
+            Some(Control::Update)
+        );
+        assert_eq!(layout.hit(layout.update.center(), 0, false), None);
+        assert!(layout.update.y0 > layout.recents[0].y1 && layout.update.y1 < layout.group.y0);
+        assert_eq!(layout.hit(Point::new(1.0, 1.0), 0, false), None);
     }
 }

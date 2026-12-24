@@ -27,6 +27,8 @@ pub struct Settings {
     pub flash: bool,
     /// Plays a quiet shutter sound.
     pub sound: bool,
+    /// Asks GitHub once a day whether there is a newer Glint.
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -38,6 +40,7 @@ impl Default for Settings {
             show_preview: true,
             flash: true,
             sound: false,
+            check_updates: true,
         }
     }
 }

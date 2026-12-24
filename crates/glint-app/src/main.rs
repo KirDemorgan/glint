@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod menu;
+mod updates;
 
 use std::time::Instant;
 
@@ -12,11 +13,12 @@ use glint_platform::{Language, Monitor, Point, Rect};
 use glint_preview::{Preview, PreviewAction};
 use glint_render::{CaptureMode, Gpu};
 use glint_shell::{
-    Autostart, BACKGROUND_FLAG, Flash, HostWindow, HotkeyHook, Icon, Installation, Settings,
-    ShellEvent, SingleInstance, TrayIcon, UNINSTALL_FLAG, wants_install,
+    Autostart, BACKGROUND_FLAG, Flash, HostWindow, HotkeyHook, Icon, Installation, RELEASES_PAGE,
+    SILENT_FLAG, Settings, ShellEvent, SingleInstance, TrayIcon, UNINSTALL_FLAG, wants_install,
 };
 use menu::{Command, ShellText};
 use tracing_subscriber::EnvFilter;
+use updates::{News, Updates};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
@@ -48,14 +50,15 @@ fn main() {
     init_logging();
     enable_per_monitor_dpi();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let silent = args.iter().any(|arg| arg == SILENT_FLAG);
     if args.iter().any(|arg| arg == UNINSTALL_FLAG) {
-        report_setup(uninstall());
+        report_setup(uninstall(), silent);
         return;
     }
     if let Ok(exe) = std::env::current_exe()
         && wants_install(&exe, &args)
     {
-        report_setup(install(&exe));
+        report_setup(install(&exe, silent), silent);
         return;
     }
     let background = args.iter().any(|arg| arg == BACKGROUND_FLAG);
@@ -84,6 +87,9 @@ fn main() {
     drop(instance);
 }
 
+/// How often the message loop wakes to see whether a daily check is due.
+const UPDATE_TIMER_MS: u32 = 30 * 60 * 1000;
+
 /// How long setup lets a running Glint finish before ending it.
 const QUIT_PATIENCE: std::time::Duration = std::time::Duration::from_secs(15);
 
@@ -98,6 +104,11 @@ struct App {
     home: Option<HomeWindow>,
     /// The flash over the last capture and the thread timer that fades it.
     flash: Option<(Flash, usize)>,
+    updates: Updates,
+    /// Whether the notification on screen offers the newer version.
+    offering_update: bool,
+    /// Setup of the newer version, waiting for the editors to close before it replaces Glint.
+    downloaded_setup: Option<std::path::PathBuf>,
     text: &'static ShellText,
     gpu: Gpu,
     renderers: Renderers,
@@ -141,6 +152,7 @@ impl App {
         let gpu = Gpu::new()?;
         let renderers = Renderers::new(&gpu)?;
         tracing::info!(elapsed = ?started.elapsed(), "renderer ready");
+        let updates = Updates::new(window.waker());
         Ok(Self {
             window,
             tray,
@@ -149,6 +161,9 @@ impl App {
             settings,
             home: None,
             flash: None,
+            updates,
+            offering_update: false,
+            downloaded_setup: None,
             text,
             gpu,
             renderers,
@@ -166,6 +181,8 @@ impl App {
         if open_home {
             self.open_home();
         }
+        // SAFETY: a thread timer that wakes the message loop now and then to look for updates.
+        unsafe { SetTimer(None, 0, UPDATE_TIMER_MS, None) };
         let mut message = MSG::default();
         // SAFETY: the app's message loop; every window it serves belongs to this thread.
         while unsafe { GetMessageW(&raw mut message, None, 0, 0) }.as_bool() {
@@ -181,6 +198,10 @@ impl App {
             self.update_editors();
             self.update_home();
             self.update_flash();
+            self.start_downloaded_setup();
+            if self.settings.check_updates {
+                self.updates.check_when_due();
+            }
         }
         tracing::info!("glint exiting");
         drop(self.tray);
@@ -203,6 +224,12 @@ impl App {
             }
             // SAFETY: ends this thread's message loop.
             ShellEvent::QuitRequested => unsafe { PostQuitMessage(0) },
+            ShellEvent::NotificationClicked => {
+                if std::mem::take(&mut self.offering_update) {
+                    self.install_update();
+                }
+            }
+            ShellEvent::BackgroundWork => self.hear_update_news(),
             ShellEvent::TaskbarRestarted => {
                 if let Err(error) = self.tray.show() {
                     tracing::warn!(%error, "could not restore the tray icon");
@@ -228,6 +255,66 @@ impl App {
         }
     }
 
+    fn notify(&mut self, title: &str, body: &str) {
+        self.offering_update = false;
+        self.tray.notify(title, body);
+    }
+
+    fn hear_update_news(&mut self) {
+        while let Some(news) = self.updates.next() {
+            match news {
+                News::Found(release) => {
+                    tracing::info!(version = %release.version, "a newer version is out");
+                    let title = format!("Glint {} {}", release.version, self.text.update_ready);
+                    self.notify(&title, self.text.update_hint);
+                    self.offering_update = true;
+                    self.show_update_in_home();
+                }
+                News::Downloaded(setup) => self.downloaded_setup = Some(setup),
+                News::DownloadFailed(error) => self.report_failed_update(&error),
+                News::CheckFailed => {}
+            }
+        }
+    }
+
+    fn start_downloaded_setup(&mut self) {
+        if self.editors.is_empty()
+            && let Some(setup) = self.downloaded_setup.take()
+            && let Err(error) = start_setup(&setup)
+        {
+            self.report_failed_update(&error);
+        }
+    }
+
+    fn show_update_in_home(&mut self) {
+        let label = self
+            .updates
+            .available()
+            .map(|version| self.text.update_label(version));
+        if let Some(home) = &mut self.home {
+            home.set_update(label);
+        }
+    }
+
+    fn report_failed_update(&mut self, error: &glint_shell::ShellError) {
+        tracing::error!(%error, "could not update");
+        self.notify(self.text.update_failed, &error.to_string());
+    }
+
+    /// Downloads the newer version, whose setup then replaces this one. A copy that was never
+    /// installed is not touched: its user gets the download page.
+    fn install_update(&mut self) {
+        if !is_installed_copy() {
+            if let Err(error) = glint_shell::open_path(std::path::Path::new(RELEASES_PAGE)) {
+                tracing::error!(%error, "could not open the download page");
+            }
+            return;
+        }
+        if self.updates.download(&scratch_folder()) {
+            self.notify("Glint", self.text.updating);
+        }
+    }
+
     /// Copies the text in `image` and shows how it begins, since there is no picture to look at.
     fn copy_text_from(&mut self, image: &Frame) {
         let started = Instant::now();
@@ -241,12 +328,12 @@ impl App {
             });
         match copied {
             Ok(text) if text.is_empty() => {
-                self.tray.notify(self.text.no_text, self.text.no_text_hint);
+                self.notify(self.text.no_text, self.text.no_text_hint);
             }
             Ok(text) => {
                 tracing::info!(letters = text.chars().count(), elapsed = ?started.elapsed(), "text copied");
                 self.signal_capture(image);
-                self.tray.notify(self.text.text_copied, &excerpt(&text));
+                self.notify(self.text.text_copied, &excerpt(&text));
             }
             Err(error) => {
                 tracing::error!(%error, "could not copy the text");
@@ -256,7 +343,7 @@ impl App {
                     }
                     other => other.to_string(),
                 };
-                self.tray.notify(self.text.text_failed, &reason);
+                self.notify(self.text.text_failed, &reason);
             }
         }
     }
@@ -380,6 +467,7 @@ impl App {
                     &self.window_icons.1,
                 );
                 self.home = Some(home);
+                self.show_update_in_home();
             }
             Err(error) => tracing::error!(%error, "could not open the main window"),
         }
@@ -403,6 +491,7 @@ impl App {
                         tracing::error!(%error, "could not change autostart");
                     }
                 }
+                HomeEvent::Update => self.install_update(),
                 HomeEvent::OpenFolder => open_screenshots_folder(),
                 HomeEvent::RecordingHotkey(true) => self.hook = None,
                 HomeEvent::RecordingHotkey(false) => self.install_hook(),
@@ -469,10 +558,15 @@ impl App {
 
     fn show_menu(&mut self, x: i32, y: i32) {
         let autostart = Autostart::glint().is_enabled().unwrap_or(false);
-        let entries = self.text.menu(self.settings.capture_hotkey, autostart);
+        let entries = self.text.menu(
+            self.settings.capture_hotkey,
+            autostart,
+            self.updates.available(),
+        );
         let chosen = glint_shell::show_menu(&self.window, &entries, Some((x, y)));
         match chosen.and_then(Command::from_id) {
             Some(Command::Capture) => self.capture_now(),
+            Some(Command::Update) => self.install_update(),
             Some(Command::OpenFolder) => open_screenshots_folder(),
             Some(Command::ToggleAutostart) => {
                 if let Err(error) = set_autostart(!autostart) {
@@ -545,13 +639,28 @@ fn events_after_capture(events: Vec<ShellEvent>) -> Vec<ShellEvent> {
         .collect()
 }
 
-/// Installs this executable for the current user and starts the installed copy.
-fn install(exe: &std::path::Path) -> Result<(), AppError> {
+fn is_installed_copy() -> bool {
+    let installation = Installation::for_user();
+    let exe = std::env::current_exe();
+    matches!((installation, exe), (Ok(installation), Ok(exe)) if installation.contains(&exe))
+}
+
+/// Runs the setup of a newer version, which closes this Glint and starts the new one.
+fn start_setup(setup: &std::path::Path) -> Result<(), glint_shell::ShellError> {
+    std::process::Command::new(setup).arg(SILENT_FLAG).spawn()?;
+    tracing::info!(setup = %setup.display(), "update started");
+    Ok(())
+}
+
+/// Installs this executable for the current user and starts the installed copy, which stays in
+/// the notification area after a silent setup.
+fn install(exe: &std::path::Path, silent: bool) -> Result<(), AppError> {
     let installation = Installation::for_user()?;
     HostWindow::close_running_instance(QUIT_PATIENCE)?;
     let installed = installation.install(exe, env!("CARGO_PKG_VERSION"))?;
     tracing::info!(path = %installed.display(), "installed");
     std::process::Command::new(&installed)
+        .args(silent.then_some(BACKGROUND_FLAG))
         .spawn()
         .map_err(glint_shell::ShellError::from)?;
     Ok(())
@@ -568,10 +677,14 @@ fn uninstall() -> Result<(), AppError> {
     Ok(())
 }
 
-/// Setup has no window of its own, so a failure is shown in a message box.
-fn report_setup(result: Result<(), AppError>) {
-    if let Err(error) = result {
-        tracing::error!(%error, "setup failed");
+/// Setup has no window of its own, so a failure is shown in a message box, or only in the exit
+/// code of a silent setup.
+fn report_setup(result: Result<(), AppError>, silent: bool) {
+    let Err(error) = result else {
+        return;
+    };
+    tracing::error!(%error, "setup failed");
+    if !silent {
         let message = format!("Glint: {error}");
         // SAFETY: a plain modal message with no owner window.
         unsafe {
@@ -583,6 +696,7 @@ fn report_setup(result: Result<(), AppError>) {
             );
         }
     }
+    std::process::exit(1);
 }
 
 /// Builds Glint's colours from the Windows accent the user has now.
@@ -690,14 +804,17 @@ fn scratch_folder() -> std::path::PathBuf {
     std::env::temp_dir().join("Glint")
 }
 
-/// Removes the captures a previous run left in the scratch folder.
+/// Removes the captures and the setup file a previous run left in the scratch folder.
 fn clear_scratch_folder() {
     let Ok(entries) = std::fs::read_dir(scratch_folder()) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().is_some_and(|extension| extension == "png") {
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "png" || extension == "exe")
+        {
             let _ = std::fs::remove_file(path);
         }
     }

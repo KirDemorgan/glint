@@ -61,6 +61,7 @@ pub struct HomeText {
     pub preview: &'static str,
     pub flash: &'static str,
     pub sound: &'static str,
+    pub updates: &'static str,
     pub folder: &'static str,
     pub open: &'static str,
 }
@@ -81,6 +82,7 @@ impl HomeText {
         preview: "Show the preview card",
         flash: "Flash on capture",
         sound: "Shutter sound",
+        updates: "Check for updates",
         folder: "Screenshots folder",
         open: "Open",
     };
@@ -99,6 +101,7 @@ impl HomeText {
         preview: "Показывать карточку",
         flash: "Вспышка при снимке",
         sound: "Звук затвора",
+        updates: "Проверять обновления",
         folder: "Папка снимков",
         open: "Открыть",
     };
@@ -111,6 +114,7 @@ impl HomeText {
             Switch::Preview => self.preview,
             Switch::Flash => self.flash,
             Switch::Sound => self.sound,
+            Switch::Updates => self.updates,
         }
     }
 }
@@ -123,6 +127,8 @@ pub enum HomeEvent {
     /// The preferences changed; the app saves and applies them.
     Settings(Settings),
     Autostart(bool),
+    /// Install the newer version the window offers.
+    Update,
     OpenFolder,
     /// The shortcut field is listening, so the global hotkey must step aside.
     RecordingHotkey(bool),
@@ -282,6 +288,8 @@ pub struct HomeWindow {
     autostart: bool,
     folder: PathBuf,
     recents: Vec<Recent>,
+    /// What the update button says, while there is something to install.
+    update: Option<String>,
     hovered: Option<Control>,
     pressed: Option<Control>,
     recording: bool,
@@ -348,6 +356,7 @@ impl HomeWindow {
             autostart,
             folder: folder.to_owned(),
             recents: Vec::new(),
+            update: None,
             hovered: None,
             pressed: None,
             recording: false,
@@ -408,6 +417,17 @@ impl HomeWindow {
         self.dirty = true;
     }
 
+    /// Shows the update button with `label`, or hides it.
+    pub fn set_update(&mut self, label: Option<String>) {
+        self.update = label;
+        self.dirty = true;
+    }
+
+    fn control_at(&self, point: Point) -> Option<Control> {
+        self.layout
+            .hit(point, self.recents.len(), self.update.is_some())
+    }
+
     /// Redraws on the next update, as after a theme change.
     pub fn refresh(&mut self) {
         self.dirty = true;
@@ -431,16 +451,16 @@ impl HomeWindow {
     fn handle(&mut self, gpu: &Gpu, input: Input, events: &mut Vec<HomeEvent>) {
         match input {
             Input::Move(point) => {
-                let hovered = self.layout.hit(point, self.recents.len());
+                let hovered = self.control_at(point);
                 HAND.set(hovered.is_some());
                 if hovered != self.hovered {
                     self.hovered = hovered;
                     self.dirty = true;
                 }
             }
-            Input::Down(point) => self.pressed = self.layout.hit(point, self.recents.len()),
+            Input::Down(point) => self.pressed = self.control_at(point),
             Input::Up(point) => {
-                let released = self.layout.hit(point, self.recents.len());
+                let released = self.control_at(point);
                 if let Some(control) = self
                     .pressed
                     .take()
@@ -481,6 +501,7 @@ impl HomeWindow {
                     events.push(HomeEvent::RecordingHotkey(true));
                 }
             }
+            Control::Update => events.push(HomeEvent::Update),
             Control::Row(Row::Folder) => events.push(HomeEvent::OpenFolder),
             Control::Row(Row::Switch(Switch::Autostart)) => {
                 self.autostart = !self.autostart;
@@ -492,6 +513,7 @@ impl HomeWindow {
                     Switch::Save => &mut self.settings.save_to_folder,
                     Switch::Preview => &mut self.settings.show_preview,
                     Switch::Flash => &mut self.settings.flash,
+                    Switch::Updates => &mut self.settings.check_updates,
                     Switch::Sound | Switch::Autostart => &mut self.settings.sound,
                 };
                 *flag = !*flag;
@@ -716,6 +738,7 @@ impl HomeWindow {
     fn draw_settings(&mut self, scene: &mut Scene, s: f64) {
         let label = self.line(self.text.settings, 12.5, FontWeight::MEDIUM);
         label.draw(scene, self.layout.settings_label, SECONDARY);
+        self.draw_update(scene);
         let group = self.layout.group;
         scene.fill(
             Fill::NonZero,
@@ -761,6 +784,23 @@ impl HomeWindow {
         }
     }
 
+    fn draw_update(&mut self, scene: &mut Scene) {
+        let Some(label) = self.update.clone() else {
+            return;
+        };
+        let theme = glint_render::theme();
+        let button = self.layout.update;
+        let fill = if self.hovered == Some(Control::Update) {
+            theme.accent_hover
+        } else {
+            theme.accent
+        };
+        let shape = RoundedRect::from_rect(button, button.height() / 2.0);
+        scene.fill(Fill::NonZero, Affine::IDENTITY, fill, None, &shape);
+        let line = self.line(&label, 12.5, FontWeight::MEDIUM);
+        draw_centered(scene, &line, button, theme.on_accent);
+    }
+
     fn draw_hotkey_field(&mut self, scene: &mut Scene, field: Rect, hovered: bool, s: f64) {
         let shape = RoundedRect::from_rect(field, 8.0 * s);
         let fill = if hovered || self.recording {
@@ -794,6 +834,7 @@ impl HomeWindow {
             Switch::Preview => self.settings.show_preview,
             Switch::Flash => self.settings.flash,
             Switch::Sound => self.settings.sound,
+            Switch::Updates => self.settings.check_updates,
         }
     }
 }
@@ -1008,6 +1049,7 @@ mod tests {
                 Switch::Preview,
                 Switch::Flash,
                 Switch::Sound,
+                Switch::Updates,
             ] {
                 assert_ne!(text.switch(switch), "");
             }

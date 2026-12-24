@@ -6,8 +6,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY, NIM_SETVERSION, NIN_SELECT, NINF_KEY, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
-    Shell_NotifyIconW,
+    NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONUSERCLICK, NIN_SELECT, NINF_KEY, NOTIFYICON_VERSION_4,
+    NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -27,6 +27,7 @@ const TRAY_CALLBACK: u32 = WM_APP + 1;
 const WAKE: u32 = WM_APP + 2;
 pub(crate) const HOTKEY: u32 = WM_APP + 3;
 const QUIT: u32 = WM_APP + 4;
+const BACKGROUND_WORK: u32 = WM_APP + 5;
 const TRAY_ID: u32 = 1;
 const KEY_SELECT: u32 = NIN_SELECT | NINF_KEY;
 
@@ -47,6 +48,10 @@ pub enum ShellEvent {
     AppearanceChanged,
     /// An installer or uninstaller asked the running Glint to quit.
     QuitRequested,
+    /// The user clicked a notification from the tray icon.
+    NotificationClicked,
+    /// A [`Waker`] was used: work on another thread has something to say.
+    BackgroundWork,
 }
 
 thread_local! {
@@ -80,12 +85,14 @@ pub(crate) fn classify(message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<S
             match event {
                 NIN_SELECT | KEY_SELECT => Some(ShellEvent::TrayActivated),
                 WM_CONTEXTMENU => Some(ShellEvent::TrayMenu { x, y }),
+                NIN_BALLOONUSERCLICK => Some(ShellEvent::NotificationClicked),
                 _ => None,
             }
         }
         WAKE => Some(ShellEvent::CaptureRequested),
         HOTKEY => Some(ShellEvent::Hotkey(wparam.0)),
         QUIT => Some(ShellEvent::QuitRequested),
+        BACKGROUND_WORK => Some(ShellEvent::BackgroundWork),
         WM_DWMCOLORIZATIONCOLORCHANGED | WM_SETTINGCHANGE => Some(ShellEvent::AppearanceChanged),
         _ if message == taskbar_created() && message != 0 => Some(ShellEvent::TaskbarRestarted),
         _ => None,
@@ -159,6 +166,12 @@ impl HostWindow {
         self.hwnd
     }
 
+    /// A way for other threads to wake this window's message loop.
+    #[must_use]
+    pub fn waker(&self) -> Waker {
+        Waker(self.hwnd.0 as isize)
+    }
+
     /// Events the window received since the last call.
     #[must_use]
     pub fn drain_events() -> Vec<ShellEvent> {
@@ -192,6 +205,25 @@ impl HostWindow {
         };
         post_to_running_instance(QUIT);
         process.wait_or_end(patience)
+    }
+}
+
+/// Wakes the message loop of the [`HostWindow`] it came from.
+#[derive(Debug, Clone, Copy)]
+pub struct Waker(isize);
+
+impl Waker {
+    /// The window answers with [`ShellEvent::BackgroundWork`]. Does nothing once it is gone.
+    pub fn wake(self) {
+        // SAFETY: posting to a window that no longer exists only fails.
+        let _ = unsafe {
+            PostMessageW(
+                Some(HWND(self.0 as *mut _)),
+                BACKGROUND_WORK,
+                WPARAM(0),
+                LPARAM(0),
+            )
+        };
     }
 }
 
@@ -361,6 +393,11 @@ mod tests {
             classify(TRAY_CALLBACK, w, l),
             Some(ShellEvent::TrayMenu { x: -1900, y: 1060 })
         );
+        let (w, l) = tray_message(NIN_BALLOONUSERCLICK, 0, 0);
+        assert_eq!(
+            classify(TRAY_CALLBACK, w, l),
+            Some(ShellEvent::NotificationClicked)
+        );
         let (w, l) = tray_message(0x0200, 0, 0);
         assert_eq!(
             classify(TRAY_CALLBACK, w, l),
@@ -386,6 +423,10 @@ mod tests {
         assert_eq!(
             classify(QUIT, WPARAM(0), LPARAM(0)),
             Some(ShellEvent::QuitRequested)
+        );
+        assert_eq!(
+            classify(BACKGROUND_WORK, WPARAM(0), LPARAM(0)),
+            Some(ShellEvent::BackgroundWork)
         );
         assert_eq!(
             classify(WM_DWMCOLORIZATIONCOLORCHANGED, WPARAM(0), LPARAM(0)),

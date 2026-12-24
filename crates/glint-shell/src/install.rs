@@ -19,6 +19,8 @@ const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstal
 pub const INSTALL_FLAG: &str = "--install";
 /// Flag the Windows uninstall entry starts Glint with.
 pub const UNINSTALL_FLAG: &str = "--uninstall";
+/// Flag that keeps setup from showing any window, as package managers expect.
+pub const SILENT_FLAG: &str = "--silent";
 
 /// Where Glint lives once installed for one user, and how Windows finds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,6 +114,10 @@ impl Installation {
                 (
                     "UninstallString",
                     format!("\"{exe_text}\" {UNINSTALL_FLAG}"),
+                ),
+                (
+                    "QuietUninstallString",
+                    format!("\"{exe_text}\" {UNINSTALL_FLAG} {SILENT_FLAG}"),
                 ),
             ];
             let mut result = Ok(());
@@ -280,6 +286,8 @@ mod tests {
         );
         let uninstall = read_string(&install.uninstall_key, "UninstallString").unwrap();
         assert!(uninstall.ends_with("\" --uninstall"), "{uninstall}");
+        let quiet = read_string(&install.uninstall_key, "QuietUninstallString").unwrap();
+        assert!(quiet.ends_with("\" --uninstall --silent"), "{quiet}");
 
         install.install(&installed, "1.2.4").unwrap();
         assert_eq!(
