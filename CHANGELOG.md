@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.0
+
+- Copy text from the screen: press 3 in the overlay, then pick a region, a window or the whole
+  screen. The text is read on your computer, and Russian and English can be mixed.
+- Glint checks for a newer version once a day and installs it when you agree. The switch is in the
+  main window.
+- `GlintSetup.exe --silent` installs without showing any window.
+- Fixed: the entry in Settings › Apps could be mixed up with another program called Glint.
+
+**To install,** download `GlintSetup.exe` and run it, also over 0.1.0. It needs no administrator
+rights. The file is not code-signed yet, so Windows SmartScreen may warn about an unknown
+publisher: choose **More info**, then **Run anyway**. `SHA256SUMS.txt` holds its checksum.
+
 ## 0.1.0
 
 The first public release. Windows 11, 64-bit.
