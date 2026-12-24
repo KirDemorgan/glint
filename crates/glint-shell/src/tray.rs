@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -11,13 +12,14 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    FindWindowW, GetCursorPos, MF_CHECKED, MF_SEPARATOR, MF_STRING, PostMessageW, RegisterClassExW,
-    RegisterWindowMessageW, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WINDOW_EX_STYLE, WM_APP, WM_CONTEXTMENU, WM_DWMCOLORIZATIONCOLORCHANGED,
-    WM_SETTINGCHANGE, WNDCLASSEXW, WS_OVERLAPPED,
+    FindWindowW, GetCursorPos, GetWindowThreadProcessId, MF_CHECKED, MF_SEPARATOR, MF_STRING,
+    PostMessageW, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow, TPM_BOTTOMALIGN,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WINDOW_EX_STYLE, WM_APP, WM_CONTEXTMENU,
+    WM_DWMCOLORIZATIONCOLORCHANGED, WM_SETTINGCHANGE, WNDCLASSEXW, WS_OVERLAPPED,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
+use crate::instance::RunningProcess;
 use crate::{Icon, Result, ShellError, Win32Context};
 
 const HOST_CLASS: PCWSTR = w!("GlintHost");
@@ -174,11 +176,22 @@ impl HostWindow {
         post_to_running_instance(WAKE)
     }
 
-    /// Asks an already running Glint to quit, as before replacing or removing its files.
-    /// Returns `false` when none is running.
-    #[must_use]
-    pub fn quit_running_instance() -> bool {
-        post_to_running_instance(QUIT)
+    /// Asks an already running Glint to quit and waits until its process is gone, as before
+    /// replacing or removing its files. One that outlasts `patience` is ended.
+    pub fn close_running_instance(patience: Duration) -> Result<()> {
+        let mut pid = 0;
+        // SAFETY: looks up a window by class and reads which process owns it.
+        unsafe {
+            let Ok(hwnd) = FindWindowW(HOST_CLASS, PCWSTR::null()) else {
+                return Ok(());
+            };
+            GetWindowThreadProcessId(hwnd, Some(&raw mut pid));
+        }
+        let Some(process) = RunningProcess::open(pid) else {
+            return Ok(());
+        };
+        post_to_running_instance(QUIT);
+        process.wait_or_end(patience)
     }
 }
 

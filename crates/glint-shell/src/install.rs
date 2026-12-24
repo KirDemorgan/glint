@@ -138,7 +138,8 @@ impl Installation {
     }
 }
 
-/// Deletes `folder` a moment after this process exits, through a detached command shell.
+/// Deletes `folder` once this process has exited, through a detached command shell. The shell
+/// retries for a minute, since Windows may hold the executable a little longer.
 ///
 /// The command line goes to `cmd` verbatim: its quoting rules differ from the ones Rust
 /// applies to ordinary arguments. The shell starts outside `folder`, which it could not delete
@@ -148,7 +149,7 @@ pub fn remove_folder_after_exit(folder: &Path) -> Result<()> {
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let script = format!(
-        "ping 127.0.0.1 -n 3 > nul & rmdir /s /q \"{}\"",
+        "for /l %i in (1,1,60) do @if exist \"{0}\" (rmdir /s /q \"{0}\" & ping 127.0.0.1 -n 2 > nul)",
         folder.display()
     );
     std::process::Command::new("cmd")
@@ -303,6 +304,28 @@ mod tests {
         std::fs::create_dir_all(folder.join("inner")).unwrap();
         std::fs::write(folder.join("inner").join("file.txt"), b"x").unwrap();
         remove_folder_after_exit(&folder).unwrap();
+        let started = std::time::Instant::now();
+        while folder.exists() && started.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(!folder.exists(), "{}", folder.display());
+    }
+
+    #[test]
+    fn a_folder_still_in_use_is_removed_once_it_is_free() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let folder = std::env::temp_dir().join(format!("glint busy {}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .open(folder.join("glint.exe"))
+            .unwrap();
+        remove_folder_after_exit(&folder).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        assert!(folder.exists());
+        drop(held);
         let started = std::time::Instant::now();
         while folder.exists() && started.elapsed() < std::time::Duration::from_secs(10) {
             std::thread::sleep(std::time::Duration::from_millis(100));

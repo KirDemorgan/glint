@@ -82,6 +82,9 @@ fn main() {
     drop(instance);
 }
 
+/// How long setup lets a running Glint finish before ending it.
+const QUIT_PATIENCE: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// Glint while it waits in the notification area.
 struct App {
     window: HostWindow,
@@ -505,7 +508,7 @@ fn events_after_capture(events: Vec<ShellEvent>) -> Vec<ShellEvent> {
 /// Installs this executable for the current user and starts the installed copy.
 fn install(exe: &std::path::Path) -> Result<(), AppError> {
     let installation = Installation::for_user()?;
-    close_running_instance();
+    HostWindow::close_running_instance(QUIT_PATIENCE)?;
     let installed = installation.install(exe, env!("CARGO_PKG_VERSION"))?;
     tracing::info!(path = %installed.display(), "installed");
     std::process::Command::new(&installed)
@@ -517,26 +520,12 @@ fn install(exe: &std::path::Path) -> Result<(), AppError> {
 /// Removes Glint for the current user, as Settings › Apps asks.
 fn uninstall() -> Result<(), AppError> {
     let installation = Installation::for_user()?;
-    close_running_instance();
+    HostWindow::close_running_instance(QUIT_PATIENCE)?;
     Autostart::glint().disable()?;
     installation.uninstall()?;
     glint_shell::remove_folder_after_exit(&installation.folder)?;
     tracing::info!("uninstalled");
     Ok(())
-}
-
-/// Asks a running Glint to quit and waits a little for it to let go of its files.
-fn close_running_instance() {
-    if !HostWindow::quit_running_instance() {
-        return;
-    }
-    for _ in 0..50 {
-        if matches!(SingleInstance::claim("Glint"), Ok(Some(_))) {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-    tracing::warn!("the running Glint did not quit in time");
 }
 
 /// Setup has no window of its own, so a failure is shown in a message box.
