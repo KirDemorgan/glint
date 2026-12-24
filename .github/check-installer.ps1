@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $folder = "$env:LOCALAPPDATA\Programs\Glint"
 $exe = "$folder\glint.exe"
 $shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Glint.lnk"
-$entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Glint'
+$entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\KirDemorgan.Glint'
 
 if (Test-Path $folder) { throw "Glint is already installed in $folder; run this on a clean machine" }
 

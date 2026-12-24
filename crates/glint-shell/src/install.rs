@@ -7,14 +7,17 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
-    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW,
+    RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegGetValueW, RegSetValueExW,
 };
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::core::{HSTRING, Interface, PCWSTR};
 
 use crate::{Result, ShellError, Win32Context};
 
-const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Glint";
+const UNINSTALL_KEY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\KirDemorgan.Glint";
+/// The entry of Glint 0.1.0. Other programs called Glint use the same name.
+const FORMER_UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Glint";
 /// Flag that installs the running executable for the current user.
 pub const INSTALL_FLAG: &str = "--install";
 /// Flag the Windows uninstall entry starts Glint with.
@@ -29,6 +32,8 @@ pub struct Installation {
     pub shortcut: PathBuf,
     /// `HKEY_CURRENT_USER` subkey of the entry in Windows' installed apps.
     pub uninstall_key: String,
+    /// Where older versions kept that entry.
+    pub former_uninstall_key: String,
 }
 
 impl Installation {
@@ -43,6 +48,7 @@ impl Installation {
                 .join(r"Microsoft\Windows\Start Menu\Programs")
                 .join("Glint.lnk"),
             uninstall_key: UNINSTALL_KEY.to_owned(),
+            former_uninstall_key: FORMER_UNINSTALL_KEY.to_owned(),
         })
     }
 
@@ -66,6 +72,7 @@ impl Installation {
         }
         create_shortcut(&self.shortcut, &target)?;
         self.register(&target, version)?;
+        self.remove_former_entry()?;
         Ok(target)
     }
 
@@ -76,11 +83,16 @@ impl Installation {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
             _ => {}
         }
-        // SAFETY: deletes the entry this installation created; a missing one is fine.
-        let status =
-            unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(&self.uninstall_key)) };
-        if status != ERROR_FILE_NOT_FOUND {
-            check(status, "RegDeleteTreeW")?;
+        delete_key(&self.uninstall_key)?;
+        self.remove_former_entry()
+    }
+
+    /// Removes the entry an older version left, unless it belongs to another program.
+    fn remove_former_entry(&self) -> Result<()> {
+        let ours = read_string(&self.former_uninstall_key, "InstallLocation")
+            .is_some_and(|folder| same_path(Path::new(&folder), &self.folder));
+        if ours {
+            delete_key(&self.former_uninstall_key)?;
         }
         Ok(())
     }
@@ -108,7 +120,7 @@ impl Installation {
             let strings = [
                 ("DisplayName", "Glint".to_owned()),
                 ("DisplayVersion", version.to_owned()),
-                ("Publisher", "Glint".to_owned()),
+                ("Publisher", "KirDemorgan".to_owned()),
                 ("DisplayIcon", format!("{exe_text},0")),
                 ("InstallLocation", self.folder.display().to_string()),
                 (
@@ -142,6 +154,36 @@ impl Installation {
             result
         }
     }
+}
+
+fn delete_key(key: &str) -> Result<()> {
+    // SAFETY: deletes one subkey of the current user's hive; a missing one is fine.
+    let status = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key)) };
+    if status == ERROR_FILE_NOT_FOUND {
+        return Ok(());
+    }
+    check(status, "RegDeleteTreeW")
+}
+
+fn read_string(key: &str, name: &str) -> Option<String> {
+    let mut buffer = vec![0u16; 1024];
+    let mut size = u32::try_from(buffer.len() * 2).unwrap_or(0);
+    // SAFETY: reads one string value into a buffer of `size` bytes.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(key),
+            &HSTRING::from(name),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buffer.as_mut_ptr().cast()),
+            Some(&raw mut size),
+        )
+    };
+    status.is_ok().then(|| {
+        let text = String::from_utf16_lossy(&buffer[..size as usize / 2]);
+        text.trim_end_matches('\0').to_owned()
+    })
 }
 
 /// Deletes `folder` once this process has exited, through a detached command shell. The shell
@@ -238,28 +280,6 @@ pub fn wants_install(exe: &Path, args: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::System::Registry::{RRF_RT_REG_SZ, RegGetValueW};
-
-    fn read_string(key: &str, name: &str) -> Option<String> {
-        let mut buffer = vec![0u16; 1024];
-        let mut size = u32::try_from(buffer.len() * 2).unwrap();
-        // SAFETY: reads one string value into a buffer of `size` bytes.
-        let status = unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                &HSTRING::from(key),
-                &HSTRING::from(name),
-                RRF_RT_REG_SZ,
-                None,
-                Some(buffer.as_mut_ptr().cast()),
-                Some(&raw mut size),
-            )
-        };
-        status.is_ok().then(|| {
-            let text = String::from_utf16_lossy(&buffer[..size as usize / 2]);
-            text.trim_end_matches('\0').to_owned()
-        })
-    }
 
     #[test]
     fn installs_copies_links_and_registers_then_uninstalls() {
@@ -272,6 +292,7 @@ mod tests {
             folder: root.join("Programs").join("Glint"),
             shortcut: root.join("Start").join("Glint.lnk"),
             uninstall_key: format!(r"Software\GlintTests\uninstall-{}", std::process::id()),
+            former_uninstall_key: format!(r"Software\GlintTests\former-{}", std::process::id()),
         };
 
         let installed = install.install(&source, "1.2.3").unwrap();
@@ -304,6 +325,34 @@ mod tests {
         let _ =
             unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(r"Software\GlintTests")) };
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_entry_of_an_older_version_goes_but_another_programs_stays() {
+        let key = |name: &str| format!(r"Software\GlintFormerTests\{name}-{}", std::process::id());
+        let ours = Installation {
+            folder: PathBuf::from(r"C:\Users\me\Programs\Glint"),
+            shortcut: PathBuf::new(),
+            uninstall_key: key("current"),
+            former_uninstall_key: key("former"),
+        };
+        let before = |folder: &str| Installation {
+            folder: PathBuf::from(folder),
+            uninstall_key: key("former"),
+            ..ours.clone()
+        };
+
+        let other = before(r"C:\Users\me\Glint");
+        other.register(&other.executable(), "0.27.0").unwrap();
+        ours.remove_former_entry().unwrap();
+        assert!(read_string(&key("former"), "DisplayName").is_some());
+
+        let old = before(r"C:\Users\me\Programs\Glint");
+        old.register(&old.executable(), "0.1.0").unwrap();
+        ours.remove_former_entry().unwrap();
+        assert_eq!(read_string(&key("former"), "DisplayName"), None);
+
+        delete_key(r"Software\GlintFormerTests").unwrap();
     }
 
     #[test]
