@@ -181,6 +181,10 @@ impl App {
             self.update_flash();
         }
         tracing::info!("glint exiting");
+        drop(self.tray);
+        // Windows frees the GPU objects with the process. Releasing them one by one can take tens
+        // of seconds on the software adapter, and setup waits for this process to be gone.
+        std::process::exit(0);
     }
 
     fn handle(&mut self, event: ShellEvent) {
