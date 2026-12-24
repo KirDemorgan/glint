@@ -43,16 +43,15 @@ start Glint with Windows. The accent colour follows your Windows accent.
 
 ## Install
 
-Glint is one executable and needs no administrator rights.
+Download **[GlintSetup.exe](https://github.com/KirDemorgan/glint/releases/latest/download/GlintSetup.exe)**
+and run it. You need 64-bit Windows 11, but no administrator rights.
 
-```powershell
-.\glint.exe --install
-```
+The file is not code-signed yet, so Windows SmartScreen may warn about an unknown publisher:
+choose **More info**, then **Run anyway**.
 
-This copies Glint to `%LOCALAPPDATA%\Programs\Glint`, adds it to the Start menu and to
-**Settings › Apps**, and starts it. A copy of the file renamed to `GlintSetup.exe` installs
-itself when you double-click it. To remove Glint, use **Settings › Apps**, or run
-`glint.exe --uninstall`.
+Setup copies Glint to `%LOCALAPPDATA%\Programs\Glint`, adds it to the Start menu and to
+**Settings › Apps**, and starts it. To update, run a newer `GlintSetup.exe`. To remove Glint, use
+**Settings › Apps**.
 
 Logs are written to `%LOCALAPPDATA%\Glint\glint.log`.
 
@@ -65,8 +64,9 @@ Tools with the Windows SDK.
 cargo build --release
 ```
 
-The executable ends up in `target\release\glint.exe`. Run the tests with `cargo test --workspace`.
-Some of them open real windows and render on the GPU, so run them on a desktop session.
+The executable ends up in `target\release\glint.exe`, and `glint.exe --install` installs it. Run
+the tests with `cargo test --workspace`. Some of them open real windows and render on the GPU, so
+run them on a desktop session.
 
 The crates under `crates/` follow the path a capture takes:
 
