@@ -16,12 +16,23 @@ pub struct Gpu {
 }
 
 impl Gpu {
+    /// The adapter Windows prefers, which is the software one on a machine without a GPU.
     pub fn new() -> Result<Self> {
+        Self::with_adapter(false)
+    }
+
+    /// The software adapter Windows ships, whatever hardware is present.
+    pub fn software() -> Result<Self> {
+        Self::with_adapter(true)
+    }
+
+    fn with_adapter(force_fallback_adapter: bool) -> Result<Self> {
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
         descriptor.backends = wgpu::Backends::DX12;
         let instance = wgpu::Instance::new(descriptor);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::None,
+            force_fallback_adapter,
             ..Default::default()
         }))?;
         let info = adapter.get_info();
@@ -38,6 +49,12 @@ impl Gpu {
             device,
             queue,
         })
+    }
+
+    /// Whether drawing happens on the processor instead of a graphics card.
+    #[must_use]
+    pub fn is_software(&self) -> bool {
+        self.adapter.get_info().device_type == wgpu::DeviceType::Cpu
     }
 
     /// Creates a surface for a window and configures it to the window's physical size.

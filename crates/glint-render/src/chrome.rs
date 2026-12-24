@@ -68,7 +68,13 @@ impl std::fmt::Debug for ChromeRenderer {
 
 impl ChromeRenderer {
     pub fn new(gpu: &Gpu) -> Result<Self> {
-        let renderer = Renderer::new(&gpu.device, RendererOptions::default())
+        // Windows' software adapter crashes in d3d10warp.dll on vello's early compute stages, so
+        // there they run as plain Rust code.
+        let options = RendererOptions {
+            use_cpu: gpu.is_software(),
+            ..RendererOptions::default()
+        };
+        let renderer = Renderer::new(&gpu.device, options)
             .map_err(|error| RenderError::Vector(error.to_string()))?;
         Ok(Self {
             renderer,

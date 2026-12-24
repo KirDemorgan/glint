@@ -393,3 +393,34 @@ fn a_drop_over_a_mosaic_magnifies_the_mosaic_not_what_it_hides() {
         "blocks stay blocks under the glass, the gradient does not show through: {row:?}"
     );
 }
+
+#[test]
+fn a_machine_without_a_graphics_card_can_still_export() {
+    let source = gradient(320, 240);
+    let mut editor = Editor::new(Document::new(320, 240, 1.0));
+    drag(&mut editor, Tool::Line, (20.0, 40.0), (120.0, 40.0));
+    drag(&mut editor, Tool::Pixelate, (160.0, 20.0), (300.0, 100.0));
+    drag(&mut editor, Tool::Spotlight, (10.0, 10.0), (310.0, 200.0));
+    drag(&mut editor, Tool::Lens, (200.0, 150.0), (230.0, 150.0));
+    editor.set_beautify(Some(glint_editor::Beautify::default()));
+
+    let gpu = Gpu::software().expect("Windows ships a software adapter");
+    assert!(gpu.is_software());
+    let mut renderer = ChromeRenderer::new(&gpu).unwrap();
+    let image = Painter::new(source.clone())
+        .export(&gpu, &mut renderer, editor.document())
+        .unwrap();
+
+    let padding = (image.width - source.width) / 2;
+    let red = PALETTE[0].to_rgba8();
+    assert_eq!(
+        pixel(&image, padding + 70, padding + 40),
+        [red.b, red.g, red.r, 255],
+        "the line"
+    );
+    assert_eq!(
+        pixel(&image, padding + 60, padding + 120),
+        pixel(&source, 60, 120),
+        "untouched capture"
+    );
+}
