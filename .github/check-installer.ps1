@@ -32,6 +32,11 @@ Assert (Test-Path $entry) 'Windows lists it among installed apps'
 Start-Sleep -Seconds 10
 Assert (Get-Glint) 'the installed Glint keeps running'
 
+$before = (Get-Glint).Id
+Invoke-Setup (Resolve-Path $Setup).Path
+Start-Sleep -Seconds 10
+Assert ((Get-Glint) -and (Get-Glint).Id -ne $before) 'setup replaces a running Glint'
+
 Invoke-Setup $exe '--uninstall'
 for ($i = 0; $i -lt 30 -and (Test-Path $folder); $i++) { Start-Sleep -Seconds 1 }
 Assert (-not (Get-Glint)) 'Glint has quit'
