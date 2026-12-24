@@ -20,7 +20,9 @@ function Invoke-Setup($path, $arguments) {
     $options = @{ FilePath = $path; PassThru = $true }
     if ($arguments) { $options.ArgumentList = $arguments }
     $process = Start-Process @options
+    $null = $process.Handle
     Assert $process.WaitForExit(60000) "$(Split-Path $path -Leaf) $arguments finishes"
+    Assert ($process.ExitCode -eq 0) "and reports success"
 }
 
 function Get-Glint { Get-Process glint -ErrorAction SilentlyContinue | Where-Object Path -eq $exe }
@@ -32,12 +34,17 @@ Assert (Test-Path $entry) 'Windows lists it among installed apps'
 Start-Sleep -Seconds 10
 Assert (Get-Glint) 'the installed Glint keeps running'
 
+# Package managers download setup under a name of their own.
+$renamed = Join-Path $env:TEMP 'package-manager-download.exe'
+Copy-Item $Setup $renamed
 $before = (Get-Glint).Id
-Invoke-Setup (Resolve-Path $Setup).Path
+Invoke-Setup $renamed '--install --silent'
 Start-Sleep -Seconds 10
 Assert ((Get-Glint) -and (Get-Glint).Id -ne $before) 'setup replaces a running Glint'
 
-Invoke-Setup $exe '--uninstall'
+$quiet = (Get-ItemProperty $entry).QuietUninstallString
+Assert ($quiet -eq "`"$exe`" --uninstall --silent") 'the installed apps entry knows how to uninstall silently'
+Invoke-Setup $exe '--uninstall --silent'
 for ($i = 0; $i -lt 30 -and (Test-Path $folder); $i++) { Start-Sleep -Seconds 1 }
 Assert (-not (Get-Glint)) 'Glint has quit'
 Assert (-not (Test-Path $folder)) 'the program folder is gone'
