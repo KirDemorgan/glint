@@ -24,7 +24,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked --no-fail-fast
+      # The runner has no GPU, and Windows' software adapter crashes when one process creates
+      # several devices at once, as parallel tests do.
+      - run: cargo test --workspace --locked --no-fail-fast -- --test-threads=1
 
   installer:
     runs-on: windows-latest
