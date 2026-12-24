@@ -1,3 +1,5 @@
+use std::num::NonZeroUsize;
+
 use parley::FontWeight;
 use vello::kurbo::{Affine, BezPath, Point, Rect, RoundedRect, Shape, Stroke};
 use vello::peniko::{Color, Fill};
@@ -68,11 +70,17 @@ impl std::fmt::Debug for ChromeRenderer {
 
 impl ChromeRenderer {
     pub fn new(gpu: &Gpu) -> Result<Self> {
-        // Windows' software adapter crashes in d3d10warp.dll on vello's early compute stages, so
-        // there they run as plain Rust code.
-        let options = RendererOptions {
-            use_cpu: gpu.is_software(),
-            ..RendererOptions::default()
+        // Windows' software adapter crashes in d3d10warp.dll on vello's early compute stages and,
+        // at times, on pipelines built in parallel. There the stages run as plain Rust code and
+        // one thread builds the rest.
+        let options = if gpu.is_software() {
+            RendererOptions {
+                use_cpu: true,
+                num_init_threads: NonZeroUsize::new(1),
+                ..RendererOptions::default()
+            }
+        } else {
+            RendererOptions::default()
         };
         let renderer = Renderer::new(&gpu.device, options)
             .map_err(|error| RenderError::Vector(error.to_string()))?;
