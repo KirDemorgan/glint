@@ -7,6 +7,9 @@
   bar is cut off. Drag over a part of the window to scroll only that. Enter finishes early, Esc
   cancels.
 - Copying text also reads QR codes, dark ones included. Click the notification to open a link.
+- Pinning: the pushpin on the preview card, or Ctrl+P in the editor, keeps a capture on the screen above
+  other windows. Drag it around, zoom with the wheel, make it see-through with Ctrl and the wheel. A
+  double click brings its original size back, Ctrl+C copies it, Esc closes it.
 - The editor opens and saves pictures of any height.
 - Color picker: press 4 in the overlay and click any pixel to copy its color. The arrow keys move the
   pointer one pixel at a time.

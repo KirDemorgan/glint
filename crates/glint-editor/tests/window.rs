@@ -114,6 +114,7 @@ fn draws_with_keys_and_mouse_types_text_and_closes_when_nothing_is_unsaved() {
         "{shapes:?}"
     );
 
+    assert!(window.take_pinned().is_none());
     assert!(window.camera().is_fitted());
     send(
         &window,

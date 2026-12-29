@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use glint_capture::Frame;
 use glint_render::{
-    ChromeRenderer, FontWeight, GlassLens, Gpu, LensLayer, Line as TextLine, TextStyle, Typesetter,
+    ChromeRenderer, FontWeight, GlassLens, Gpu, LensLayer, Line as TextLine, Picture, TextStyle,
+    Typesetter,
 };
 use vello::Scene;
 use vello::kurbo::{
@@ -15,7 +16,6 @@ use vello::peniko::{
 };
 
 use crate::document::arrow_curve;
-use crate::picture::Picture;
 use crate::{Annotation, AnnotationId, Beautify, Document, Handle, Shape};
 
 /// Mosaic block size in logical pixels; scaled by the capture's display scale.

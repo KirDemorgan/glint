@@ -1,5 +1,3 @@
-//! The capture as the GPU can draw it, however tall it is.
-
 use glint_capture::Frame;
 use vello::Scene;
 use vello::kurbo::{Affine, Rect};
@@ -26,14 +24,16 @@ struct Level {
     pieces: Vec<Piece>,
 }
 
+/// A capture as the GPU can draw it, however tall it is.
 #[derive(Debug)]
-pub(crate) struct Picture {
+pub struct Picture {
     /// From full size down; a capture that fits whole has only the first.
     levels: Vec<Level>,
 }
 
 impl Picture {
-    pub(crate) fn new(frame: &Frame) -> Self {
+    #[must_use]
+    pub fn new(frame: &Frame) -> Self {
         let (mut width, mut height) = (frame.width, frame.height);
         let mut levels = vec![level(&frame.pixels, width, height, 1)];
         let mut smaller: Option<Vec<u8>> = None;
@@ -48,7 +48,7 @@ impl Picture {
     }
 
     /// Draws what `view` puts inside `window`, or all of it without a window.
-    pub(crate) fn draw(&self, scene: &mut Scene, view: Affine, window: Option<Rect>) {
+    pub fn draw(&self, scene: &mut Scene, view: Affine, window: Option<Rect>) {
         let zoom = view.determinant().abs().sqrt();
         let Some(level) = self
             .levels

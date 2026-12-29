@@ -1,5 +1,7 @@
 use glint_capture::Frame;
-use vello::kurbo::{Affine, Cap, Circle, Line, Point, Rect, RoundedRect, Stroke};
+use vello::kurbo::{
+    Affine, BezPath, Cap, Circle, Join, Line, Point, Rect, RoundedRect, Stroke, Vec2,
+};
 use vello::peniko::{Blob, Color, Fill, ImageAlphaType, ImageBrush, ImageData, ImageFormat};
 use vello::{AaConfig, RenderParams};
 
@@ -7,7 +9,8 @@ use crate::{ChromeRenderer, Gpu, RenderError, Result};
 
 const MAX_WIDTH: f64 = 240.0;
 const MAX_HEIGHT: f64 = 160.0;
-const MIN_SIDE: f64 = 40.0;
+const MIN_WIDTH: f64 = 66.0;
+const MIN_HEIGHT: f64 = 40.0;
 const RADIUS: f64 = 10.0;
 const MARGIN: f64 = 20.0;
 const SHADOW_SIGMA: f64 = 14.0;
@@ -15,13 +18,16 @@ const SHADOW_OFFSET: f64 = 6.0;
 const CLOSE_SIZE: f64 = 22.0;
 const CLOSE_INSET: f64 = 7.0;
 
+/// Tilt of the pushpin, in radians.
+const PIN_TILT: f64 = 0.6;
+
 const PLATE: Color = Color::from_rgb8(31, 31, 33);
 const SHADOW: Color = Color::from_rgba8(0, 0, 0, 82);
 const INNER_EDGE: Color = Color::from_rgba8(255, 255, 255, 36);
 const OUTER_EDGE: Color = Color::from_rgba8(0, 0, 0, 56);
 const HOVER_SHADE: Color = Color::from_rgba8(0, 0, 0, 46);
-const CLOSE_FILL: Color = Color::from_rgba8(31, 31, 33, 224);
-const CLOSE_EDGE: Color = Color::from_rgba8(255, 255, 255, 52);
+const BUTTON_FILL: Color = Color::from_rgba8(31, 31, 33, 224);
+const BUTTON_EDGE: Color = Color::from_rgba8(255, 255, 255, 52);
 
 /// Where the parts of the preview card sit inside its window, in physical pixels.
 ///
@@ -37,6 +43,8 @@ pub struct CardLayout {
     pub thumbnail_width: u32,
     pub thumbnail_height: u32,
     pub close: Rect,
+    /// The button that keeps the capture on the screen.
+    pub pin: Rect,
 }
 
 /// The part of the card under a window-local point.
@@ -44,6 +52,7 @@ pub struct CardLayout {
 pub enum CardPart {
     Card,
     Close,
+    Pin,
 }
 
 impl CardLayout {
@@ -56,8 +65,8 @@ impl CardLayout {
             .min(1.0);
         let thumbnail_width = (width * fit).round().max(1.0);
         let thumbnail_height = (height * fit).round().max(1.0);
-        let card_width = thumbnail_width.max(MIN_SIDE * scale).round();
-        let card_height = thumbnail_height.max(MIN_SIDE * scale).round();
+        let card_width = thumbnail_width.max(MIN_WIDTH * scale).round();
+        let card_height = thumbnail_height.max(MIN_HEIGHT * scale).round();
 
         let pad = ((SHADOW_SIGMA * 2.5 + SHADOW_OFFSET) * scale).ceil();
         let card = Rect::new(pad, pad, pad + card_width, pad + card_height);
@@ -75,6 +84,7 @@ impl CardLayout {
             card.x0 + inset + CLOSE_SIZE * scale,
             card.y0 + inset + CLOSE_SIZE * scale,
         );
+        let pin = close + Vec2::new(card.x1 - inset - close.x1, 0.0);
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -90,6 +100,7 @@ impl CardLayout {
             thumbnail_width: to_px(thumbnail_width),
             thumbnail_height: to_px(thumbnail_height),
             close,
+            pin,
         }
     }
 
@@ -108,9 +119,12 @@ impl CardLayout {
     #[must_use]
     pub fn hit(&self, x: f64, y: f64) -> Option<CardPart> {
         let point = Point::new(x, y);
-        let close = self.close.center();
-        if point.distance(close) <= self.close.width() / 2.0 {
+        let is_on = |button: Rect| point.distance(button.center()) <= button.width() / 2.0;
+        if is_on(self.close) {
             return Some(CardPart::Close);
+        }
+        if is_on(self.pin) {
+            return Some(CardPart::Pin);
         }
         self.card.contains(point).then_some(CardPart::Card)
     }
@@ -242,14 +256,57 @@ fn build_card(scene: &mut vello::Scene, layout: &CardLayout, thumbnail: &Thumbna
     );
     if hovered {
         draw_close_button(scene, layout.close, s);
+        draw_pin_button(scene, layout.pin, s);
     }
 }
 
+fn draw_plate(scene: &mut vello::Scene, area: Rect, s: f64) {
+    let circle = Circle::new(area.center(), area.width() / 2.0);
+    scene.fill(Fill::NonZero, Affine::IDENTITY, BUTTON_FILL, None, &circle);
+    scene.stroke(
+        &Stroke::new(s),
+        Affine::IDENTITY,
+        BUTTON_EDGE,
+        None,
+        &circle,
+    );
+}
+
+fn draw_pin_button(scene: &mut vello::Scene, area: Rect, s: f64) {
+    draw_plate(scene, area, s);
+    let place = Affine::translate(area.center().to_vec2())
+        * Affine::rotate(PIN_TILT)
+        * Affine::scale(area.width() / CLOSE_SIZE);
+    let mut head = BezPath::new();
+    head.move_to((-2.6, -5.6));
+    for corner in [
+        (2.6, -5.6),
+        (1.9, -1.6),
+        (4.0, 0.9),
+        (-4.0, 0.9),
+        (-1.9, -1.6),
+    ] {
+        head.line_to(corner);
+    }
+    head.close_path();
+    let round = Stroke::new(1.0)
+        .with_join(Join::Round)
+        .with_caps(Cap::Round);
+    scene.fill(Fill::NonZero, place, Color::WHITE, None, &head);
+    scene.stroke(&round, place, Color::WHITE, None, &head);
+    let needle = Line::new((0.0, 0.9), (0.0, 5.6));
+    scene.stroke(
+        &Stroke::new(1.3).with_caps(Cap::Round),
+        place,
+        Color::WHITE,
+        None,
+        &needle,
+    );
+}
+
 fn draw_close_button(scene: &mut vello::Scene, area: Rect, s: f64) {
+    draw_plate(scene, area, s);
     let center = area.center();
-    let circle = Circle::new(center, area.width() / 2.0);
-    scene.fill(Fill::NonZero, Affine::IDENTITY, CLOSE_FILL, None, &circle);
-    scene.stroke(&Stroke::new(s), Affine::IDENTITY, CLOSE_EDGE, None, &circle);
     let arm = area.width() * 0.16;
     let cross = Stroke::new(1.6 * s).with_caps(Cap::Round);
     for (dx, dy) in [(arm, arm), (arm, -arm)] {
@@ -439,7 +496,8 @@ mod tests {
 
         let tiny = CardLayout::new(12, 8, 1.0);
         assert_eq!((tiny.thumbnail_width, tiny.thumbnail_height), (12, 8));
-        assert_eq!(tiny.card.size().width, 40.0);
+        assert_eq!((tiny.card.width(), tiny.card.height()), (66.0, 40.0));
+        assert!(tiny.close.x1 < tiny.pin.x0, "both buttons fit");
         assert_eq!(tiny.image.center(), tiny.card.center());
     }
 
@@ -462,6 +520,12 @@ mod tests {
         let layout = CardLayout::new(800, 600, 1.0);
         let close = layout.close.center();
         assert_eq!(layout.hit(close.x, close.y), Some(CardPart::Close));
+        let pin = layout.pin.center();
+        assert_eq!(layout.hit(pin.x, pin.y), Some(CardPart::Pin));
+        assert_eq!(
+            layout.card.x1 - layout.pin.x1,
+            layout.close.x0 - layout.card.x0
+        );
         let middle = layout.card.center();
         assert_eq!(layout.hit(middle.x, middle.y), Some(CardPart::Card));
         assert_eq!(layout.hit(5.0, 5.0), None, "the shadow is not clickable");

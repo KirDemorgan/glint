@@ -9,6 +9,7 @@ use glint_capture::Frame;
 use glint_editor::{EditorEvent, EditorText, EditorWindow, Placement};
 use glint_home::{HomeEvent, HomeText, HomeWindow};
 use glint_overlay::{Outcome, Overlay, Renderers, SelectionSession};
+use glint_pin::{Pin, PinAction};
 use glint_platform::{Language, Monitor, Point, Rect};
 use glint_preview::{Preview, PreviewAction};
 use glint_render::{CaptureMode, Gpu, Loupe};
@@ -121,6 +122,7 @@ struct App {
     /// The capture the preview card shows, kept to open it in the editor.
     last_capture: Option<LastCapture>,
     editors: Vec<EditorWindow>,
+    pins: Vec<Pin>,
     window_icons: (Icon, Icon),
 }
 
@@ -129,6 +131,8 @@ struct LastCapture {
     image: Frame,
     path: std::path::PathBuf,
     placement: Placement,
+    /// Where it was taken on the desktop.
+    place: Rect,
 }
 
 impl App {
@@ -176,6 +180,7 @@ impl App {
             preview: None,
             last_capture: None,
             editors: Vec::new(),
+            pins: Vec::new(),
             window_icons: (
                 Icon::app(Icon::tray_size())?,
                 Icon::app(Icon::tray_size() * 2)?,
@@ -202,6 +207,7 @@ impl App {
             }
             self.update_preview();
             self.update_editors();
+            self.update_pins();
             self.update_home();
             self.update_flash();
             self.start_downloaded_setup();
@@ -224,6 +230,7 @@ impl App {
             ShellEvent::AppearanceChanged => {
                 apply_accent();
                 self.editors.iter_mut().for_each(EditorWindow::refresh);
+                self.pins.iter_mut().for_each(Pin::refresh);
                 if let Some(home) = &mut self.home {
                     home.refresh();
                 }
@@ -432,6 +439,7 @@ impl App {
                 work_area: monitor.work_area,
                 capture_scale: scale,
             },
+            place,
         });
         match Preview::show(
             &self.gpu,
@@ -462,8 +470,15 @@ impl App {
         if preview.is_finished() {
             self.preview = None;
         }
-        if let Some(PreviewAction::Open(path)) = action {
-            self.open_editor(&path);
+        match action {
+            Some(PreviewAction::Open(path)) => self.open_editor(&path),
+            Some(PreviewAction::Pin(path)) => {
+                let capture = self.last_capture.as_ref().filter(|c| c.path == path);
+                if let Some((image, place)) = capture.map(|c| (c.image.clone(), c.place)) {
+                    self.pin(image, Some(place));
+                }
+            }
+            None => {}
         }
     }
 
@@ -592,6 +607,53 @@ impl App {
         let (gpu, renderer) = (&self.gpu, &mut self.renderers.chrome);
         self.editors
             .retain_mut(|editor| editor.update(gpu, renderer) != Some(EditorEvent::Closed));
+        let pinned: Vec<Frame> = self
+            .editors
+            .iter_mut()
+            .filter_map(EditorWindow::take_pinned)
+            .collect();
+        for image in pinned {
+            self.pin(image, None);
+        }
+    }
+
+    /// Keeps `image` on the screen above other windows, where it was taken if that is known.
+    fn pin(&mut self, image: Frame, place: Option<Rect>) {
+        let monitors = glint_platform::enumerate_monitors().unwrap_or_default();
+        let cursor = cursor_position();
+        let around = place.unwrap_or(Rect::new(cursor.x, cursor.y, cursor.x + 1, cursor.y + 1));
+        let Some(monitor) = home_monitor(&monitors, around) else {
+            return;
+        };
+        let pinned = Pin::new(
+            &self.gpu,
+            &mut self.renderers.chrome,
+            image,
+            place,
+            monitor.work_area,
+            f64::from(monitor.scale()),
+        );
+        match pinned {
+            Ok(pin) => {
+                tracing::info!(area = ?pin.state().area(), "capture pinned");
+                self.pins.push(pin);
+            }
+            Err(error) => tracing::error!(%error, "could not pin the capture"),
+        }
+    }
+
+    fn update_pins(&mut self) {
+        let (gpu, renderer) = (&self.gpu, &mut self.renderers.chrome);
+        self.pins.retain_mut(|pin| match pin.update(gpu, renderer) {
+            Some(PinAction::Close) => false,
+            Some(PinAction::Copy) => {
+                if let Err(error) = glint_output::copy_image(pin.image()) {
+                    tracing::error!(%error, "could not copy the pinned capture");
+                }
+                true
+            }
+            None => true,
+        });
     }
 
     fn show_menu(&mut self, x: i32, y: i32) {

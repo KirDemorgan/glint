@@ -40,6 +40,8 @@ pub type Result<T> = std::result::Result<T, PreviewError>;
 pub enum PreviewAction {
     /// Open the screenshot saved at this path.
     Open(PathBuf),
+    /// Keep it on the screen above other windows.
+    Pin(PathBuf),
 }
 
 /// A preview card on screen.
@@ -137,6 +139,9 @@ impl Preview {
                     match clicked {
                         Some(CardAction::Open) => {
                             action = Some(PreviewAction::Open(self.path.clone()));
+                        }
+                        Some(CardAction::Pin) => {
+                            action = Some(PreviewAction::Pin(self.path.clone()));
                         }
                         Some(CardAction::Drag { x, y }) => self.drag(x, y),
                         Some(CardAction::Close) | None => {}

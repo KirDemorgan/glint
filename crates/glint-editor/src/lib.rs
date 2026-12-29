@@ -7,7 +7,6 @@ mod editor;
 mod handles;
 mod history;
 mod paint;
-mod picture;
 mod prompt;
 mod style_panel;
 mod toolbar;

@@ -19,6 +19,7 @@ glint-home.workspace = true
 glint-ocr.workspace = true
 glint-output.workspace = true
 glint-overlay.workspace = true
+glint-pin.workspace = true
 glint-platform.workspace = true
 glint-preview.workspace = true
 glint-render.workspace = true

@@ -23,6 +23,8 @@ pub enum PointerInput {
 pub enum CardAction {
     Open,
     Close,
+    /// Keep the capture on the screen.
+    Pin,
     /// Start dragging the file, held at this window-local point.
     Drag {
         x: f64,
@@ -113,6 +115,7 @@ impl CardState {
                 Some(match pressed {
                     CardPart::Card => CardAction::Open,
                     CardPart::Close => CardAction::Close,
+                    CardPart::Pin => CardAction::Pin,
                 })
             }
         }
@@ -195,7 +198,7 @@ mod tests {
     }
 
     #[test]
-    fn a_click_on_the_card_opens_it_and_a_click_on_the_cross_closes_it() {
+    fn a_click_on_the_card_opens_it_and_its_buttons_close_and_pin_it() {
         let mut state = settled();
         let (x, y) = middle(&state);
         state.pointer(PointerInput::Moved { x, y });
@@ -222,6 +225,14 @@ mod tests {
                 y: close.y
             }),
             Some(CardAction::Close)
+        );
+        let mut pinned = settled();
+        let pin = pinned.layout().pin.center();
+        let (x, y) = (pin.x, pin.y);
+        pinned.pointer(PointerInput::Pressed { x, y });
+        assert_eq!(
+            pinned.pointer(PointerInput::Released { x, y }),
+            Some(CardAction::Pin)
         );
         state.advance(Duration::from_secs(1));
         assert!(state.is_finished());

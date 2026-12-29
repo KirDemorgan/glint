@@ -304,6 +304,7 @@ dependencies = [
  "glint-ocr",
  "glint-output",
  "glint-overlay",
+ "glint-pin",
  "glint-platform",
  "glint-preview",
  "glint-render",
@@ -414,6 +415,20 @@ dependencies = [
  "tracing",
  "vello",
  "wgpu",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "glint-pin"
+version = "0.2.0"
+dependencies = [
+ "glint-capture",
+ "glint-float",
+ "glint-platform",
+ "glint-render",
+ "thiserror",
+ "tracing",
+ "vello",
  "windows 0.101.0",
 ]
 

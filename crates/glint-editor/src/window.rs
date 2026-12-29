@@ -350,6 +350,8 @@ pub struct EditorWindow {
     style_hovered: Option<StyleControl>,
     style_pressed: Option<StyleControl>,
     closing: bool,
+    /// The finished picture, waiting to be pinned to the screen.
+    pinned: Option<Frame>,
     last_frame: Instant,
     dirty: bool,
 }
@@ -442,6 +444,7 @@ impl EditorWindow {
             style_hovered: None,
             style_pressed: None,
             closing: false,
+            pinned: None,
             last_frame: Instant::now(),
             dirty: true,
         };
@@ -784,6 +787,7 @@ impl EditorWindow {
                 self.editor.finish_text();
                 self.save(gpu, renderer);
             }
+            (true, _) if letter(b'P') => self.pinned = self.export(gpu, renderer),
             (true, _) if letter(b'0') => {
                 self.camera.fit();
                 self.show_zoom();
@@ -837,6 +841,11 @@ impl EditorWindow {
             }
             _ => {}
         }
+    }
+
+    /// The picture as the user asked to pin it to the screen since the last call.
+    pub fn take_pinned(&mut self) -> Option<Frame> {
+        self.pinned.take()
     }
 
     fn export(&mut self, gpu: &Gpu, renderer: &mut ChromeRenderer) -> Option<Frame> {
