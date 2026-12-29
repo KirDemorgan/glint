@@ -15,9 +15,16 @@ need to. Glint is written in Rust, and the interface is drawn on the GPU.
 **Capture.** PrintScreen freezes the screen and opens the overlay. Drag to select a region, click
 a window to take all of it, or press the button at the top to take the whole screen. A window is
 captured straight from the compositor, so whatever overlaps it stays out of the shot. Hold Ctrl
-for a magnifier that shows the colour under the pointer, then press C to copy it.
+for a magnifier that shows the colour under the pointer, then press C to copy it. When the colour
+is all you need, press 4 and click.
 
 <img src="docs/media/overlay.png" alt="The capture overlay over a desktop">
+
+**Capture a whole page.** Press 5 and click a window, and Glint scrolls it to the end and hands you
+one tall picture. Sticky headers, side menus and floating buttons appear once instead of on every
+screenful, and the scroll bar is left out. To scroll only a part of a window, drag over that part.
+It works in browsers, chats, documents: anything the mouse wheel scrolls. Enter stops early and
+keeps what is there, Esc cancels.
 
 **Copy text.** Press 3 in the overlay, or click its button, then pick a region, a window or the
 whole screen: the text in it lands on the clipboard. Windows' own recognizers read it on your
@@ -36,10 +43,15 @@ backdrop with padding, rounded corners and a shadow.
 **Keep going.** After a capture, a small card appears in the corner. Drag it into a chat or a
 document, click it to open the editor, or ignore it and it goes away by itself.
 
+**Pin it.** The pushpin on the card, or Ctrl+P in the editor, keeps a capture on the screen above
+other windows. Drag it where you need it, zoom with the wheel, and hold Ctrl with the wheel to make
+it see-through. A double click restores its size, Ctrl+C copies it, Esc closes it.
+
 <img src="docs/media/preview-card.png" alt="The preview card in the bottom-right corner of the desktop">
 
 **Settings.** Left-click the tray icon to open the main window: a capture button, your latest
-screenshots, and every setting on one screen. You can change the shortcut there, turn the
+screenshots, and every setting on one screen. **All screenshots** lists everything in the folder,
+day by day. You can change the shortcut there, turn the
 clipboard, the Screenshots folder, the card, the flash and the shutter sound on or off, and
 start Glint with Windows or check for updates. The accent colour follows your Windows accent.
 
@@ -86,10 +98,13 @@ The crates under `crates/` follow the path a capture takes:
 | `glint-platform` | monitors, windows, DPI, focus and the Windows accent |
 | `glint-capture` | freezing the screen and capturing single windows |
 | `glint-overlay` | the selection overlay |
+| `glint-scroll` | scrolling a page and joining it into one picture |
 | `glint-render` | GPU rendering with wgpu and vello, text, theme |
 | `glint-editor` | the editor and its tools |
 | `glint-preview` | the preview card |
-| `glint-ocr` | reading the text in a capture |
+| `glint-pin` | captures pinned above other windows |
+| `glint-float` | the see-through windows that pins and the scrolling panel use |
+| `glint-ocr` | reading the text and QR codes in a capture |
 | `glint-output` | clipboard and the Screenshots folder |
 | `glint-home` | the main window |
 | `glint-shell` | tray, hotkeys, settings, autostart, installer, updates |
