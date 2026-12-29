@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - Scrolling capture: press 5 in the overlay and click a window. Glint scrolls the page to its end and
   gives you one tall picture: headers, side menus and floating buttons appear once, and the scroll
@@ -17,6 +17,10 @@
 - The editor opens and saves pictures of any height.
 - Color picker: press 4 in the overlay and click any pixel to copy its color. The arrow keys move the
   pointer one pixel at a time.
+
+**To install,** download `GlintSetup.exe` and run it, also over an earlier version. It needs no
+administrator rights. The file is not code-signed yet, so Windows SmartScreen may warn about an
+unknown publisher: choose **More info**, then **Run anyway**. `SHA256SUMS.txt` holds its checksum.
 
 ## 0.2.0
 

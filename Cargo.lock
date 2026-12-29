@@ -296,7 +296,7 @@ checksum = "a961754eeacdb04c44ab933048356f612bdcd729c9a35c942208b796ee518b1c"
 
 [[package]]
 name = "glint"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "glint-capture",
  "glint-editor",
@@ -319,7 +319,7 @@ dependencies = [
 
 [[package]]
 name = "glint-capture"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "glint-platform",
  "image",
@@ -330,7 +330,7 @@ dependencies = [
 
 [[package]]
 name = "glint-editor"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "glint-capture",
  "glint-motion",
@@ -347,7 +347,7 @@ dependencies = [
 
 [[package]]
 name = "glint-float"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "thiserror",
  "tracing",
@@ -356,7 +356,7 @@ dependencies = [
 
 [[package]]
 name = "glint-home"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "glint-capture",
  "glint-platform",
@@ -372,11 +372,11 @@ dependencies = [
 
 [[package]]
 name = "glint-motion"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "glint-ocr"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "glint-capture",
  "glint-platform",
@@ -393,7 +393,7 @@ dependencies = [
 
 [[package]]
 name = "glint-output"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "glint-capture",
  "glint-platform",
@@ -404,7 +404,7 @@ dependencies = [
 
 [[package]]
 name = "glint-overlay"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "glint-capture",
  "glint-motion",
@@ -420,7 +420,7 @@ dependencies = [
 
 [[package]]
 name = "glint-pin"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "glint-capture",
  "glint-float",
@@ -434,7 +434,7 @@ dependencies = [
 
 [[package]]
 name = "glint-platform"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "thiserror",
  "tracing",
@@ -443,7 +443,7 @@ dependencies = [
 
 [[package]]
 name = "glint-preview"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "glint-capture",
  "glint-motion",
@@ -457,7 +457,7 @@ dependencies = [
 
 [[package]]
 name = "glint-render"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "glint-capture",
@@ -475,7 +475,7 @@ dependencies = [
 
 [[package]]
 name = "glint-scroll"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "glint-capture",
  "glint-float",
@@ -490,7 +490,7 @@ dependencies = [
 
 [[package]]
 name = "glint-shell"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "glint-platform",
  "image",
