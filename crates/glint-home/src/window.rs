@@ -3,10 +3,10 @@ use std::num::NonZeroIsize;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use glint_render::{ChromeRenderer, FontWeight, Gpu, TextStyle, Typesetter};
+use glint_render::{ChromeRenderer, FontWeight, Gpu, TextStyle, Thumbnail, Typesetter};
 use glint_shell::{Hotkey, Modifiers, Settings};
 use vello::Scene;
-use vello::kurbo::{Affine, Circle, Line, Point, Rect, RoundedRect, Stroke};
+use vello::kurbo::{Affine, BezPath, Cap, Circle, Join, Line, Point, Rect, RoundedRect, Stroke};
 use vello::peniko::{
     Blob, Color, Fill, Gradient, ImageAlphaType, ImageBrush, ImageData, ImageFormat,
 };
@@ -18,19 +18,23 @@ use windows::Win32::Graphics::Gdi::ValidateRect;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
-    VK_SNAPSHOT,
+    GetKeyState, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LWIN,
+    VK_MENU, VK_NEXT, VK_PRIOR, VK_RWIN, VK_SHIFT, VK_SNAPSHOT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, IDC_ARROW, IDC_HAND,
-    LoadCursorW, RegisterClassExW, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetCursor,
-    SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_CLOSE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
-    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SYSKEYDOWN,
-    WM_SYSKEYUP, WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    LoadCursorW, PostMessageW, RegisterClassExW, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+    SetCursor, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_PAINT, WM_SETCURSOR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONUP, WNDCLASSEXW, WS_CAPTION,
+    WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
+use crate::day::{self, DayText};
+use crate::gallery::Gallery;
 use crate::layout::{Control, Layout, RECENT_COUNT, Row, Switch};
+use crate::loader::Loader;
 use crate::recent::{self, Recent};
 
 const CLASS: PCWSTR = w!("GlintHome");
@@ -42,6 +46,10 @@ const LABEL: Color = Color::from_rgba8(240, 240, 245, 235);
 const SECONDARY: Color = Color::from_rgba8(235, 235, 240, 130);
 const FIELD: Color = Color::from_rgba8(255, 255, 255, 18);
 const FIELD_HOVER: Color = Color::from_rgba8(255, 255, 255, 32);
+/// Posted by the loader once a thumbnail is ready.
+const WM_THUMBNAIL: u32 = WM_APP + 1;
+/// Distance of one wheel notch or arrow key, in logical pixels.
+const SCROLL_STEP: f64 = 102.0;
 const TRACK: Color = Color::from_rgba8(255, 255, 255, 30);
 
 /// Words the window shows.
@@ -52,6 +60,8 @@ pub struct HomeText {
     pub capture_hint: &'static str,
     pub recent: &'static str,
     pub no_recent: &'static str,
+    pub all_shots: &'static str,
+    pub day: DayText,
     pub settings: &'static str,
     pub hotkey: &'static str,
     pub press_keys: &'static str,
@@ -73,6 +83,14 @@ impl HomeText {
         capture_hint: "A region, a window or the whole screen",
         recent: "Recent",
         no_recent: "Your screenshots will appear here",
+        all_shots: "All screenshots",
+        day: DayText {
+            locale: "en-US",
+            today: "Today",
+            yesterday: "Yesterday",
+            format: "MMMM d",
+            format_with_year: "MMMM d, yyyy",
+        },
         settings: "Settings",
         hotkey: "Screenshot shortcut",
         press_keys: "Press keys…",
@@ -92,6 +110,14 @@ impl HomeText {
         capture_hint: "Область, окно или весь экран",
         recent: "Недавние",
         no_recent: "Здесь появятся ваши снимки",
+        all_shots: "Все снимки",
+        day: DayText {
+            locale: "ru-RU",
+            today: "Сегодня",
+            yesterday: "Вчера",
+            format: "d MMMM",
+            format_with_year: "d MMMM yyyy",
+        },
         settings: "Настройки",
         hotkey: "Клавиша снимка",
         press_keys: "Нажмите сочетание…",
@@ -140,7 +166,14 @@ enum Input {
     Down(Point),
     Move(Point),
     Up(Point),
-    Key { key: u16, pressed: bool },
+    Key {
+        key: u16,
+        pressed: bool,
+    },
+    /// Notches of the wheel, positive away from the user.
+    Wheel(f64),
+    /// The mouse button that goes back.
+    Back,
     Paint,
     Resized,
     Close,
@@ -189,6 +222,9 @@ fn classify(message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<Input> {
             key,
             pressed: false,
         },
+        WM_MOUSEWHEEL => Input::Wheel(f64::from((wparam.0 >> 16) as u16 as i16) / 120.0),
+        WM_XBUTTONUP if (wparam.0 >> 16) & 0xFFFF == 1 => Input::Back,
+        WM_THUMBNAIL => Input::Paint,
         WM_CLOSE => Input::Close,
         WM_DPICHANGED => Input::Resized,
         _ => return None,
@@ -288,6 +324,8 @@ pub struct HomeWindow {
     autostart: bool,
     folder: PathBuf,
     recents: Vec<Recent>,
+    /// The page with every screenshot, while it is open.
+    all_shots: Option<(Gallery, Loader)>,
     /// What the update button says, while there is something to install.
     update: Option<String>,
     hovered: Option<Control>,
@@ -356,6 +394,7 @@ impl HomeWindow {
             autostart,
             folder: folder.to_owned(),
             recents: Vec::new(),
+            all_shots: None,
             update: None,
             hovered: None,
             pressed: None,
@@ -398,18 +437,63 @@ impl HomeWindow {
 
     /// Reloads the newest screenshots, as after a capture.
     pub fn refresh_recents(&mut self) {
+        let (width, height) = self.thumbnail_size();
+        self.recents = recent::latest(&self.folder, RECENT_COUNT)
+            .iter()
+            .filter_map(|path| recent::load(path, width, height))
+            .collect();
+        self.dirty = true;
+    }
+
+    fn thumbnail_size(&self) -> (u32, u32) {
         let slot = self.layout.recents[0];
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
             reason = "slot sizes in pixels"
         )]
-        let (width, height) = (slot.width().round() as u32, slot.height().round() as u32);
-        self.recents = recent::latest(&self.folder, RECENT_COUNT)
-            .iter()
-            .filter_map(|path| recent::load(path, width, height))
+        let size = (slot.width().round() as u32, slot.height().round() as u32);
+        size
+    }
+
+    /// Opens the page with every screenshot in the folder.
+    pub fn show_all_shots(&mut self) {
+        let now = std::time::SystemTime::now();
+        let shots = recent::all(&self.folder)
+            .into_iter()
+            .map(|(time, path)| (path, day::name(time, now, &self.text.day)))
             .collect();
+        let size = (f64::from(self.size.0), f64::from(self.size.1));
+        let hwnd = self.hwnd.0 as isize;
+        let loader = Loader::new(self.thumbnail_size(), move || {
+            // SAFETY: only posts a message; a window that is gone by now ignores it.
+            let _ = unsafe {
+                PostMessageW(
+                    Some(HWND(hwnd as *mut _)),
+                    WM_THUMBNAIL,
+                    WPARAM(0),
+                    LPARAM(0),
+                )
+            };
+        });
+        self.all_shots = Some((Gallery::new(shots, self.layout.scale, size), loader));
+        self.hovered = None;
         self.dirty = true;
+    }
+
+    fn leave_all_shots(&mut self) {
+        self.all_shots = None;
+        self.hovered = None;
+        self.dirty = true;
+    }
+
+    fn scroll(&mut self, distance: f64) {
+        if let Some((gallery, _)) = &mut self.all_shots
+            && gallery.scroll_by(distance)
+        {
+            self.hovered = None;
+            self.dirty = true;
+        }
     }
 
     pub fn set_autostart(&mut self, enabled: bool) {
@@ -424,6 +508,12 @@ impl HomeWindow {
     }
 
     fn control_at(&self, point: Point) -> Option<Control> {
+        if let Some((gallery, _)) = &self.all_shots {
+            if gallery.back.contains(point) {
+                return Some(Control::Back);
+            }
+            return gallery.hit(point).map(Control::Shot);
+        }
         self.layout
             .hit(point, self.recents.len(), self.update.is_some())
     }
@@ -470,6 +560,8 @@ impl HomeWindow {
                 }
             }
             Input::Key { key, pressed } => self.key(key, pressed, events),
+            Input::Wheel(notches) => self.scroll(-notches * SCROLL_STEP * self.layout.scale),
+            Input::Back => self.leave_all_shots(),
             Input::Paint => self.dirty = true,
             Input::Resized => self.resize(gpu),
             Input::Close => {
@@ -491,6 +583,14 @@ impl HomeWindow {
             Control::Recent(index) => {
                 if let Some(recent) = self.recents.get(index) {
                     events.push(HomeEvent::Open(recent.path.clone()));
+                }
+            }
+            Control::AllShots => self.show_all_shots(),
+            Control::Back => self.leave_all_shots(),
+            Control::Shot(index) => {
+                let shots = self.all_shots.as_ref().map(|(gallery, _)| &gallery.shots);
+                if let Some(path) = shots.and_then(|shots| shots.get(index)) {
+                    events.push(HomeEvent::Open(path.clone()));
                 }
             }
             Control::Row(Row::Hotkey) => {
@@ -523,6 +623,12 @@ impl HomeWindow {
     }
 
     fn key(&mut self, key: u16, pressed: bool, events: &mut Vec<HomeEvent>) {
+        if self.all_shots.is_some() {
+            if pressed {
+                self.gallery_key(VIRTUAL_KEY(key));
+            }
+            return;
+        }
         if !self.recording {
             if pressed && key == VK_ESCAPE.0 {
                 events.push(HomeEvent::Closed);
@@ -535,6 +641,21 @@ impl HomeWindow {
             self.settings.capture_hotkey = hotkey;
             self.stop_recording(events);
             events.push(HomeEvent::Settings(self.settings.clone()));
+        }
+    }
+
+    fn gallery_key(&mut self, key: VIRTUAL_KEY) {
+        let step = SCROLL_STEP * self.layout.scale;
+        let page = f64::from(self.size.1) - 2.0 * step;
+        match key {
+            VK_ESCAPE | VK_BACK => self.leave_all_shots(),
+            VK_UP => self.scroll(-step),
+            VK_DOWN => self.scroll(step),
+            VK_PRIOR => self.scroll(-page),
+            VK_NEXT => self.scroll(page),
+            VK_HOME => self.scroll(f64::NEG_INFINITY),
+            VK_END => self.scroll(f64::INFINITY),
+            _ => {}
         }
     }
 
@@ -554,6 +675,9 @@ impl HomeWindow {
             }
         }
         self.refresh_recents();
+        if self.all_shots.is_some() {
+            self.show_all_shots();
+        }
     }
 
     fn render(&mut self, gpu: &Gpu, renderer: &mut ChromeRenderer) -> Result<(), HomeError> {
@@ -617,6 +741,11 @@ impl HomeWindow {
         let s = self.layout.scale;
         let window = Rect::new(0.0, 0.0, f64::from(self.size.0), f64::from(self.size.1));
         scene.fill(Fill::NonZero, Affine::IDENTITY, BACKGROUND, None, &window);
+        if let Some((gallery, mut loader)) = self.all_shots.take() {
+            self.draw_all_shots(&mut scene, &gallery, &mut loader);
+            self.all_shots = Some((gallery, loader));
+            return scene;
+        }
         self.draw_hero(&mut scene, s);
         self.draw_recents(&mut scene, s);
         self.draw_settings(&mut scene, s);
@@ -706,33 +835,73 @@ impl HomeWindow {
             return;
         }
         for (index, slot) in slots.iter().enumerate() {
-            let shape = RoundedRect::from_rect(*slot, 10.0 * s);
-            let Some(recent) = self.recents.get(index) else {
-                scene.fill(Fill::NonZero, Affine::IDENTITY, GROUP, None, &shape);
-                continue;
-            };
-            let image = ImageData {
-                data: Blob::from(recent.thumbnail.pixels.clone()),
-                format: ImageFormat::Bgra8,
-                alpha_type: ImageAlphaType::Alpha,
-                width: recent.thumbnail.width,
-                height: recent.thumbnail.height,
-            };
-            scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &shape);
-            scene.fill(Fill::NonZero, Affine::IDENTITY, GROUP, None, slot);
-            scene.draw_image(
-                &ImageBrush::new(image),
-                Affine::translate(slot.origin().to_vec2()),
-            );
-            scene.pop_layer();
+            let thumbnail = self.recents.get(index).map(|recent| &recent.thumbnail);
             let hovered = self.hovered == Some(Control::Recent(index));
-            let (edge, width) = if hovered {
-                (glint_render::theme().accent, 2.0 * s)
-            } else {
-                (Color::WHITE.with_alpha(0.08), s)
-            };
-            scene.stroke(&Stroke::new(width), Affine::IDENTITY, edge, None, &shape);
+            draw_shot(scene, *slot, thumbnail, hovered, s);
         }
+        let button = self.layout.all_shots;
+        let color = if self.hovered == Some(Control::AllShots) {
+            LABEL
+        } else {
+            SECONDARY
+        };
+        let line = self.line(self.text.all_shots, 12.5, FontWeight::MEDIUM);
+        let chevron = Point::new(
+            button.x1 - 5.0 * s,
+            self.layout.recent_label.y + line.size().height / 2.0,
+        );
+        draw_chevron(scene, chevron, 1.0, s, color);
+        let left = button.x1 - 14.0 * s - line.size().width;
+        line.draw(
+            scene,
+            Point::new(left.round(), self.layout.recent_label.y),
+            color,
+        );
+    }
+
+    fn draw_all_shots(&mut self, scene: &mut Scene, gallery: &Gallery, loader: &mut Loader) {
+        let s = gallery.scale;
+        let visible = gallery.visible();
+        loader.want(&gallery.shots[visible.clone()]);
+        scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &gallery.view);
+        for heading in &gallery.headings {
+            let origin = heading.origin + gallery.offset();
+            if origin.y > gallery.view.y0 - 40.0 * s && origin.y < gallery.view.y1 {
+                let line = self.line(&heading.day, 12.5, FontWeight::MEDIUM);
+                line.draw(scene, origin + (0.0, 4.0 * s), SECONDARY);
+            }
+        }
+        for index in visible {
+            let thumbnail = loader.get(&gallery.shots[index]);
+            let hovered = self.hovered == Some(Control::Shot(index));
+            draw_shot(scene, gallery.cell(index), thumbnail, hovered, s);
+        }
+        scene.pop_layer();
+        if let Some(thumb) = gallery.thumb() {
+            let shape = RoundedRect::from_rect(thumb, thumb.width() / 2.0);
+            scene.fill(Fill::NonZero, Affine::IDENTITY, TRACK, None, &shape);
+        }
+
+        if gallery.scroll() > 0.0 {
+            let edge = gallery.header.y1;
+            let divider = Line::new((0.0, edge), (gallery.header.x1, edge));
+            scene.stroke(&Stroke::new(s), Affine::IDENTITY, DIVIDER, None, &divider);
+        }
+        let fill = if self.hovered == Some(Control::Back) {
+            FIELD_HOVER
+        } else {
+            FIELD
+        };
+        let back = RoundedRect::from_rect(gallery.back, 9.0 * s);
+        scene.fill(Fill::NonZero, Affine::IDENTITY, fill, None, &back);
+        draw_chevron(scene, gallery.back.center(), -1.0, s, LABEL);
+        let title = self.line(self.text.all_shots, 16.0, FontWeight::SEMI_BOLD);
+        let top = (gallery.header.center().y - title.size().height / 2.0).round();
+        title.draw(scene, Point::new(gallery.back.x1 + 12.0 * s, top), LABEL);
+        let count = self.line(&gallery.shots.len().to_string(), 13.0, FontWeight::NORMAL);
+        let left = gallery.header.x1 - gallery.back.x0 - count.size().width;
+        let top = (gallery.header.center().y - count.size().height / 2.0).round();
+        count.draw(scene, Point::new(left.round(), top), SECONDARY);
     }
 
     fn draw_settings(&mut self, scene: &mut Scene, s: f64) {
@@ -846,6 +1015,48 @@ impl Drop for HomeWindow {
         let _ = unsafe { DestroyWindow(self.hwnd) };
         let _ = take_inputs(self.hwnd);
     }
+}
+
+/// A screenshot in its place, or an empty place while there is none.
+fn draw_shot(scene: &mut Scene, slot: Rect, thumbnail: Option<&Thumbnail>, hovered: bool, s: f64) {
+    let shape = RoundedRect::from_rect(slot, 10.0 * s);
+    if let Some(thumbnail) = thumbnail {
+        let image = ImageData {
+            data: Blob::from(thumbnail.pixels.clone()),
+            format: ImageFormat::Bgra8,
+            alpha_type: ImageAlphaType::Alpha,
+            width: thumbnail.width,
+            height: thumbnail.height,
+        };
+        scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &shape);
+        scene.fill(Fill::NonZero, Affine::IDENTITY, GROUP, None, &slot);
+        scene.draw_image(
+            &ImageBrush::new(image),
+            Affine::translate(slot.origin().to_vec2()),
+        );
+        scene.pop_layer();
+    } else {
+        scene.fill(Fill::NonZero, Affine::IDENTITY, GROUP, None, &shape);
+    }
+    let (edge, width) = if hovered {
+        (glint_render::theme().accent, 2.0 * s)
+    } else {
+        (Color::WHITE.with_alpha(0.08), s)
+    };
+    scene.stroke(&Stroke::new(width), Affine::IDENTITY, edge, None, &shape);
+}
+
+/// A chevron that points right with `direction` 1 and left with −1.
+fn draw_chevron(scene: &mut Scene, center: Point, direction: f64, s: f64, color: Color) {
+    let (dx, dy) = (2.25 * s * direction, 4.5 * s);
+    let mut path = BezPath::new();
+    path.move_to((center.x - dx, center.y - dy));
+    path.line_to((center.x + dx, center.y));
+    path.line_to((center.x - dx, center.y + dy));
+    let stroke = Stroke::new(1.6 * s)
+        .with_caps(Cap::Round)
+        .with_join(Join::Round);
+    scene.stroke(&stroke, Affine::IDENTITY, color, None, &path);
 }
 
 fn draw_centered(scene: &mut Scene, line: &glint_render::Line, area: Rect, color: Color) {
@@ -1034,6 +1245,15 @@ mod tests {
                 key: VK_SNAPSHOT.0,
                 pressed: false
             })
+        );
+        let notch_down = WPARAM(usize::from((-120_i16) as u16) << 16);
+        assert_eq!(
+            classify(WM_MOUSEWHEEL, notch_down, LPARAM(0)),
+            Some(Input::Wheel(-1.0))
+        );
+        assert_eq!(
+            classify(WM_XBUTTONUP, WPARAM(1 << 16), LPARAM(0)),
+            Some(Input::Back)
         );
         assert_eq!(classify(WM_CLOSE, WPARAM(0), LPARAM(0)), Some(Input::Close));
         assert_eq!(classify(0x0010 + 1, WPARAM(0), LPARAM(0)), None);

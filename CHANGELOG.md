@@ -10,6 +10,8 @@
 - Pinning: the pushpin on the preview card, or Ctrl+P in the editor, keeps a capture on the screen above
   other windows. Drag it around, zoom with the wheel, make it see-through with Ctrl and the wheel. A
   double click brings its original size back, Ctrl+C copies it, Esc closes it.
+- All screenshots: the main window lists everything you have captured, day by day. Click one to open it
+  in the editor.
 - The editor opens and saves pictures of any height.
 - Color picker: press 4 in the overlay and click any pixel to copy its color. The arrow keys move the
   pointer one pixel at a time.

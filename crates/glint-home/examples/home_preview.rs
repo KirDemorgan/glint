@@ -1,7 +1,7 @@
 //! Opens the main window for a moment, captures it the way Glint captures any window and saves
 //! the picture. Takes no input; the window closes on its own.
 //!
-//! `cargo run -p glint-home --example home_preview -- <recents folder> <out.png> [update label]`
+//! `cargo run -p glint-home --example home_preview -- <recents folder> <out.png> [update label | all]`
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -42,7 +42,10 @@ fn main() {
         &HomeText::ENGLISH,
     )
     .expect("home window");
-    home.set_update(args.next());
+    match args.next() {
+        Some(page) if page == "all" => home.show_all_shots(),
+        update => home.set_update(update),
+    }
     let icons = (
         Icon::app(Icon::tray_size()).expect("small icon"),
         Icon::app(Icon::tray_size() * 2).expect("big icon"),

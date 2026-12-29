@@ -15,9 +15,8 @@ pub struct Recent {
     pub thumbnail: Thumbnail,
 }
 
-/// The newest PNG files in `folder`, newest first.
-#[must_use]
-pub fn latest(folder: &Path, count: usize) -> Vec<PathBuf> {
+/// The PNG files in `folder` and when they were written, newest first.
+pub(crate) fn all(folder: &Path) -> Vec<(SystemTime, PathBuf)> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
     };
@@ -32,6 +31,12 @@ pub fn latest(folder: &Path, count: usize) -> Vec<PathBuf> {
         .collect();
     files.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
     files
+}
+
+/// The newest PNG files in `folder`, newest first.
+#[must_use]
+pub fn latest(folder: &Path, count: usize) -> Vec<PathBuf> {
+    all(folder)
         .into_iter()
         .take(count)
         .map(|(_, path)| path)
