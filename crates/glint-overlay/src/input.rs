@@ -223,7 +223,8 @@ mod tests {
             assert_eq!(press(1), Some(Kind::Mode(CaptureMode::Screenshot)));
             assert_eq!(press(3), Some(Kind::Mode(CaptureMode::Text)));
             assert_eq!(press(0), None);
-            assert_eq!(press(5), None);
+            assert_eq!(press(5), Some(Kind::Mode(CaptureMode::Scrolling)));
+            assert_eq!(press(6), None);
         }
     }
 

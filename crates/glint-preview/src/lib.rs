@@ -55,6 +55,25 @@ pub struct Preview {
     card_art: DragImage,
 }
 
+/// A picture this many times higher than wide is a page.
+const MAX_ASPECT: i64 = 3;
+/// Height to width of the part of a page that is shown.
+const SHOWN_ASPECT: (i64, i64) = (5, 4);
+
+/// The top of a page so tall that the card would show it as a thin strip.
+fn beginning(image: &Frame) -> Option<Frame> {
+    let width = i64::from(image.width);
+    if i64::from(image.height) <= width * MAX_ASPECT {
+        return None;
+    }
+    let bounds = image.bounds;
+    let bottom = i64::from(bounds.top) + width * SHOWN_ASPECT.0 / SHOWN_ASPECT.1;
+    image.crop(glint_platform::Rect {
+        bottom: i32::try_from(bottom).ok()?,
+        ..bounds
+    })
+}
+
 impl Preview {
     /// Shows `image`, saved at `path`, in the bottom-right corner of `work_area`.
     pub fn show(
@@ -65,6 +84,8 @@ impl Preview {
         work_area: glint_platform::Rect,
         scale: f64,
     ) -> Result<Self> {
+        let beginning = beginning(image);
+        let image = beginning.as_ref().unwrap_or(image);
         let layout = CardLayout::new(image.width, image.height, scale);
         let thumbnail = Thumbnail::of(image, layout.thumbnail_width, layout.thumbnail_height);
         let plain = renderer.render_card(gpu, &layout, &thumbnail, false)?;
@@ -205,5 +226,29 @@ fn set_cursor(over_card: bool) {
         if let Ok(cursor) = LoadCursorW(None, shape) {
             SetCursor(Some(cursor));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glint_platform::{MonitorId, Rect};
+
+    fn image(width: u32, height: u32) -> Frame {
+        Frame {
+            monitor: MonitorId(1),
+            bounds: Rect::new(10, 20, 10 + width as i32, 20 + height as i32),
+            width,
+            height,
+            pixels: vec![255; (width * height * 4) as usize],
+        }
+    }
+
+    #[test]
+    fn a_long_page_is_shown_by_its_beginning() {
+        let shown = beginning(&image(40, 900)).unwrap();
+        assert_eq!((shown.width, shown.height), (40, 50));
+        assert_eq!(shown.bounds.top, 20);
+        assert!(beginning(&image(40, 120)).is_none());
     }
 }

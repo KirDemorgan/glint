@@ -8,7 +8,7 @@ mod gdi;
 mod window;
 
 pub use frame::{Frame, compose};
-pub use gdi::freeze_monitors;
+pub use gdi::{capture_region, freeze_monitors};
 pub use window::capture_window;
 
 /// Errors returned by capture backends.

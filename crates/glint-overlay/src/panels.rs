@@ -190,13 +190,19 @@ mod tests {
         PanelLayout {
             scale: 1.0,
             text: &PanelText::ENGLISH,
-            bar: kurbo::Rect::new(100.0, 996.0, 520.0, 1044.0),
-            modes: [button(104.0), button(206.0), button(308.0), button(410.0)],
-            escape: kurbo::Rect::new(530.0, 996.0, 578.0, 1044.0),
+            bar: kurbo::Rect::new(100.0, 996.0, 620.0, 1044.0),
+            modes: [
+                button(104.0),
+                button(206.0),
+                button(308.0),
+                button(410.0),
+                button(512.0),
+            ],
+            escape: kurbo::Rect::new(630.0, 996.0, 678.0, 1044.0),
             hints: [glint_render::HintLayout {
                 plate: kurbo::Rect::new(100.0, 1050.0, 578.0, 1070.0),
                 chips: [kurbo::Rect::ZERO; 2],
-            }; 4],
+            }; 5],
             full_screen: kurbo::Rect::new(250.0, 16.0, 400.0, 48.0),
         }
     }
@@ -230,9 +236,9 @@ mod tests {
     #[test]
     fn hover_tracks_the_control_under_the_pointer() {
         let mut panels = state(on_primary(5, 5));
-        panels.pointer_moved(on_primary(550, 1020));
+        panels.pointer_moved(on_primary(650, 1020));
         assert_eq!(panels.view(1).unwrap().hovered, Some(PanelControl::Escape));
-        assert!(panels.covers(on_primary(550, 1020)));
+        assert!(panels.covers(on_primary(650, 1020)));
         assert!(
             !panels.covers(on_primary(300, 1060)),
             "the hint lets the pointer through"
@@ -244,10 +250,10 @@ mod tests {
     #[test]
     fn clicking_escape_or_full_screen_acts_on_release_over_the_same_control() {
         let mut panels = state(on_left(5, 5));
-        assert!(panels.press(on_left(550, 1020)));
+        assert!(panels.press(on_left(650, 1020)));
         assert!(panels.is_holding());
         assert_eq!(
-            panels.release(on_left(550, 1020)),
+            panels.release(on_left(650, 1020)),
             Some(PanelAction::Cancel)
         );
         assert!(!panels.is_holding());
@@ -258,7 +264,7 @@ mod tests {
             Some(PanelAction::FullScreen(LEFT))
         );
 
-        assert!(panels.press(on_left(550, 1020)));
+        assert!(panels.press(on_left(650, 1020)));
         assert_eq!(
             panels.release(on_left(800, 500)),
             None,
@@ -295,11 +301,11 @@ mod tests {
 
     #[test]
     fn dragging_fades_the_panels_out_and_lets_everything_through() {
-        let mut panels = state(on_primary(550, 1020));
+        let mut panels = state(on_primary(650, 1020));
         panels.set_dragging(true);
         assert!(panels.is_animating());
-        assert!(!panels.covers(on_primary(550, 1020)));
-        assert!(!panels.press(on_primary(550, 1020)));
+        assert!(!panels.covers(on_primary(650, 1020)));
+        assert!(!panels.press(on_primary(650, 1020)));
         panels.advance(Duration::from_millis(60));
         let fading = panels.view(1).unwrap().opacity;
         assert!(fading > 0.0 && fading < 1.0);

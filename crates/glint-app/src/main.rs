@@ -12,6 +12,7 @@ use glint_overlay::{Outcome, Overlay, Renderers, SelectionSession};
 use glint_platform::{Language, Monitor, Point, Rect};
 use glint_preview::{Preview, PreviewAction};
 use glint_render::{CaptureMode, Gpu, Loupe};
+use glint_scroll::{Hold, ScrollText, Target};
 use glint_shell::{
     Autostart, BACKGROUND_FLAG, Flash, HostWindow, HotkeyHook, Icon, Installation, RELEASES_PAGE,
     SILENT_FLAG, Settings, ShellEvent, SingleInstance, TrayIcon, UNINSTALL_FLAG, wants_install,
@@ -38,6 +39,8 @@ enum AppError {
     Render(#[from] glint_render::RenderError),
     #[error(transparent)]
     Overlay(#[from] glint_overlay::OverlayError),
+    #[error(transparent)]
+    Scroll(#[from] glint_scroll::ScrollError),
     #[error(transparent)]
     Output(#[from] glint_output::OutputError),
     #[error(transparent)]
@@ -242,11 +245,17 @@ impl App {
         self.preview = None;
         match capture(&self.gpu, &mut self.renderers) {
             Ok(Some(Captured::Color(color))) => self.copy_color(&color),
-            Ok(Some(Captured::Image(image, CaptureMode::Text))) => self.copy_text_from(&image),
-            Ok(Some(Captured::Image(image, _))) => {
-                self.signal_capture(&image);
+            Ok(Some(Captured::Image {
+                image,
+                mode: CaptureMode::Text,
+                ..
+            })) => self.copy_text_from(&image),
+            Ok(Some(Captured::Image { image, place, .. })) => {
+                self.signal_capture(place);
                 match deliver(&image, &self.settings) {
-                    Ok(path) if self.settings.show_preview => self.show_preview(&image, &path),
+                    Ok(path) if self.settings.show_preview => {
+                        self.show_preview(&image, &path, place);
+                    }
                     Ok(_) => {}
                     Err(error) => tracing::error!(%error, "could not hand over the screenshot"),
                 }
@@ -340,7 +349,7 @@ impl App {
             }
             Ok(text) => {
                 tracing::info!(letters = text.chars().count(), elapsed = ?started.elapsed(), "text copied");
-                self.signal_capture(image);
+                self.signal_capture(image.bounds);
                 self.notify(self.text.text_copied, &excerpt(&text));
             }
             Err(error) => {
@@ -357,12 +366,12 @@ impl App {
     }
 
     /// The flash and the shutter sound, as the user chose. Never fails the capture.
-    fn signal_capture(&mut self, image: &Frame) {
+    fn signal_capture(&mut self, place: Rect) {
         if self.settings.sound {
             glint_shell::play_shutter();
         }
         if self.settings.flash {
-            match Flash::show(image.bounds) {
+            match Flash::show(place) {
                 Ok(flash) => {
                     // SAFETY: a thread timer that wakes the message loop to fade the flash.
                     let timer = unsafe { SetTimer(None, 0, 15, None) };
@@ -383,7 +392,7 @@ impl App {
         }
     }
 
-    fn show_preview(&mut self, image: &Frame, path: &std::path::Path) {
+    fn show_preview(&mut self, image: &Frame, path: &std::path::Path, place: Rect) {
         let monitors = match glint_platform::enumerate_monitors() {
             Ok(monitors) => monitors,
             Err(error) => {
@@ -391,7 +400,7 @@ impl App {
                 return;
             }
         };
-        let Some(monitor) = home_monitor(&monitors, image.bounds) else {
+        let Some(monitor) = home_monitor(&monitors, place) else {
             return;
         };
         let scale = f64::from(monitor.scale());
@@ -854,9 +863,21 @@ fn picked_image(outcome: Outcome, frames: &[Frame]) -> Option<Frame> {
 /// What the user took from the screen.
 #[derive(Debug, PartialEq, Eq)]
 enum Captured {
-    Image(Frame, CaptureMode),
+    Image {
+        image: Frame,
+        mode: CaptureMode,
+        /// Where it was taken on the desktop; a scrolled page is taller than that.
+        place: Rect,
+    },
     /// The color of one pixel as `#RRGGBB`.
     Color(String),
+}
+
+impl Captured {
+    fn whole(image: Frame, mode: CaptureMode) -> Self {
+        let place = image.bounds;
+        Self::Image { image, mode, place }
+    }
 }
 
 fn color_at(point: Point, frames: &[Frame]) -> Option<String> {
@@ -886,6 +907,10 @@ fn capture(gpu: &Gpu, renderers: &mut Renderers) -> Result<Option<Captured>, App
     if let Outcome::Pixel(point) = outcome {
         return Ok(color_at(point, &frames).map(Captured::Color));
     }
+    if mode == CaptureMode::Scrolling {
+        let clicked = session.pointer().unwrap_or(cursor);
+        return scroll_page(gpu, renderers, &monitors, outcome, clicked);
+    }
     if let Outcome::Window { id, frame } = outcome {
         match glint_capture::capture_window(id, frame) {
             Ok(image) => {
@@ -894,14 +919,59 @@ fn capture(gpu: &Gpu, renderers: &mut Renderers) -> Result<Option<Captured>, App
                     height = image.height,
                     "window captured whole"
                 );
-                return Ok(Some(Captured::Image(image, mode)));
+                return Ok(Some(Captured::whole(image, mode)));
             }
             Err(error) => {
                 tracing::warn!(%error, "window capture failed; cutting it from the frozen screen");
             }
         }
     }
-    Ok(picked_image(outcome, &frames).map(|image| Captured::Image(image, mode)))
+    Ok(picked_image(outcome, &frames).map(|image| Captured::whole(image, mode)))
+}
+
+/// Scrolls what the user picked to its end and returns it as one image.
+fn scroll_page(
+    gpu: &Gpu,
+    renderers: &mut Renderers,
+    monitors: &[Monitor],
+    picked: Outcome,
+    clicked: Point,
+) -> Result<Option<Captured>, AppError> {
+    let target = match picked {
+        Outcome::Window { id, .. } => Target::in_window(id, clicked, monitors),
+        Outcome::Region(region) => Target::in_region(region, monitors),
+        Outcome::Pixel(_) | Outcome::Cancelled => None,
+    };
+    let Some(target) = target else {
+        return Ok(None);
+    };
+    let Some(monitor) = monitors.iter().find(|monitor| monitor.id == target.monitor) else {
+        return Ok(None);
+    };
+    let text = match Language::of_user_interface() {
+        Language::Russian => &ScrollText::RUSSIAN,
+        Language::English => &ScrollText::ENGLISH,
+    };
+    let started = Instant::now();
+    let _hold = Hold::on(&target);
+    let mut page = target;
+    let outcome = glint_scroll::record(
+        gpu,
+        &mut renderers.chrome,
+        &target,
+        &mut page,
+        monitor,
+        text,
+    )?;
+    tracing::info!(?target, elapsed = ?started.elapsed(), "page scrolled");
+    Ok(match outcome {
+        glint_scroll::Outcome::Image(image) => Some(Captured::Image {
+            image,
+            mode: CaptureMode::Scrolling,
+            place: target.area,
+        }),
+        glint_scroll::Outcome::Cancelled => None,
+    })
 }
 
 fn cursor_position() -> Point {

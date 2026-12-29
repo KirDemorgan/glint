@@ -5,6 +5,9 @@ use glint_capture::Frame;
 use glint_platform::{MonitorId, Rect};
 use glint_render::Thumbnail;
 
+/// A picture this many times higher than wide is a page and is shown from its beginning.
+const PAGE_ASPECT: u32 = 3;
+
 /// A recent screenshot and its thumbnail.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recent {
@@ -61,7 +64,7 @@ pub fn load(path: &Path, width: u32, height: u32) -> Option<Recent> {
     })
 }
 
-/// The middle part of `frame` with the aspect ratio of `width` × `height`.
+/// The middle part of `frame`, or the top of a long page, with the aspect ratio of `width` × `height`.
 fn cover(frame: &Frame, width: u32, height: u32) -> Option<Frame> {
     if width == 0 || height == 0 || frame.width == 0 || frame.height == 0 {
         return None;
@@ -89,7 +92,12 @@ fn cover(frame: &Frame, width: u32, height: u32) -> Option<Frame> {
         crop_height.clamp(1, frame.height),
     );
     let left = (frame.width - crop_width) / 2;
-    let top = (frame.height - crop_height) / 2;
+    let is_page = frame.height > frame.width.saturating_mul(PAGE_ASPECT);
+    let top = if is_page {
+        0
+    } else {
+        (frame.height - crop_height) / 2
+    };
     let row = frame.width as usize * 4;
     let pixels = frame
         .pixels
@@ -143,6 +151,12 @@ mod tests {
         let tall = cover(&frame(100, 200), 200, 100).unwrap();
         assert_eq!((tall.width, tall.height), (100, 50));
         assert_eq!(&tall.pixels[..4], &[0, 75, 0, 255]);
+        let page = cover(&frame(20, 200), 20, 10).unwrap();
+        assert_eq!(
+            &page.pixels[..4],
+            &[0, 0, 0, 255],
+            "a page starts at its top"
+        );
         assert!(cover(&frame(10, 10), 0, 5).is_none());
     }
 

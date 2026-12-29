@@ -1,0 +1,36 @@
+[package]
+name = "glint-scroll"
+description = "Scrolling captures for Glint: scrolls a page and joins what it shows into one image"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+glint-capture.workspace = true
+glint-float.workspace = true
+glint-platform.workspace = true
+glint-render.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+vello.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+image.workspace = true
+windows = { workspace = true, features = [
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+] }
+
+[lints]
+workspace = true

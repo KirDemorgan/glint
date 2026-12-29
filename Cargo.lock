@@ -279,6 +279,7 @@ dependencies = [
  "glint-platform",
  "glint-preview",
  "glint-render",
+ "glint-scroll",
  "glint-shell",
  "image",
  "thiserror",
@@ -312,6 +313,15 @@ dependencies = [
  "tracing",
  "vello",
  "wgpu",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "glint-float"
+version = "0.2.0"
+dependencies = [
+ "thiserror",
+ "tracing",
  "windows 0.101.0",
 ]
 
@@ -415,6 +425,21 @@ dependencies = [
  "tracing",
  "vello",
  "wgpu",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "glint-scroll"
+version = "0.2.0"
+dependencies = [
+ "glint-capture",
+ "glint-float",
+ "glint-platform",
+ "glint-render",
+ "image",
+ "thiserror",
+ "tracing",
+ "vello",
  "windows 0.101.0",
 ]
 

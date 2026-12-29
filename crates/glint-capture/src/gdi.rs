@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 use std::mem::size_of;
 
-use glint_platform::Monitor;
+use glint_platform::{Monitor, MonitorId, Rect};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection,
     DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HBITMAP, HDC, HGDIOBJ, ReleaseDC, SRCCOPY,
@@ -30,9 +30,14 @@ pub fn freeze_monitors(monitors: &[Monitor]) -> Result<Vec<Frame>> {
 }
 
 fn capture_monitor(monitor: &Monitor) -> Result<Frame> {
+    capture_region(monitor.id, monitor.bounds)
+}
+
+/// Captures `region` of the desktop, which lies on `monitor`, as it looks right now.
+pub fn capture_region(monitor: MonitorId, region: Rect) -> Result<Frame> {
     let screen = ScreenDc::acquire()?;
-    let width = monitor.bounds.width();
-    let height = monitor.bounds.height();
+    let width = region.width();
+    let height = region.height();
     let target = DibSection::new(screen.0, width, height)?;
 
     // SAFETY: both DCs are valid for the duration of the call and the DIB covers the copied area.
@@ -44,8 +49,8 @@ fn capture_monitor(monitor: &Monitor) -> Result<Frame> {
             width as i32,
             height as i32,
             Some(screen.0),
-            monitor.bounds.left,
-            monitor.bounds.top,
+            region.left,
+            region.top,
             SRCCOPY | CAPTUREBLT,
         )
     }
@@ -56,8 +61,8 @@ fn capture_monitor(monitor: &Monitor) -> Result<Frame> {
         pixel[3] = u8::MAX;
     }
     Ok(Frame {
-        monitor: monitor.id,
-        bounds: monitor.bounds,
+        monitor,
+        bounds: region,
         width,
         height,
         pixels,

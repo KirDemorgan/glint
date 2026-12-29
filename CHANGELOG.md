@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Scrolling capture: press 5 in the overlay and click a window. Glint scrolls the page to its end and
+  gives you one tall picture: headers, side menus and floating buttons appear once, and the scroll
+  bar is cut off. Drag over a part of the window to scroll only that. Enter finishes early, Esc
+  cancels.
+- The editor opens and saves pictures of any height.
 - Color picker: press 4 in the overlay and click any pixel to copy its color. The arrow keys move the
   pointer one pixel at a time.
 

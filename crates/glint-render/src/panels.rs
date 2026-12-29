@@ -71,14 +71,17 @@ pub enum CaptureMode {
     Recording,
     Text,
     ColorPicker,
+    /// A page taller than the screen, scrolled while it is captured.
+    Scrolling,
 }
 
 impl CaptureMode {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Screenshot,
         Self::Recording,
         Self::Text,
         Self::ColorPicker,
+        Self::Scrolling,
     ];
 
     /// Modes that are not built yet are shown, but cannot be chosen.
@@ -90,7 +93,7 @@ impl CaptureMode {
     /// Whether capturing the whole monitor makes sense, which the button at the top does.
     #[must_use]
     pub fn takes_full_screen(self) -> bool {
-        !matches!(self, Self::ColorPicker)
+        !matches!(self, Self::ColorPicker | Self::Scrolling)
     }
 
     /// The mode with this number on its button, counted from 1.
@@ -118,11 +121,11 @@ pub enum PanelControl {
 /// Interface strings for the panels in one language.
 #[derive(Debug, PartialEq, Eq)]
 pub struct PanelText {
-    pub modes: [&'static str; 4],
+    pub modes: [&'static str; 5],
     pub escape: &'static str,
     pub full_screen: &'static str,
     /// What to do in each mode.
-    pub hints: [&'static str; 4],
+    pub hints: [&'static str; 5],
     /// Keys shown as chips after the hint.
     pub hint_keys: [&'static str; 2],
     /// Shown under the loupe once its colour is copied.
@@ -136,6 +139,7 @@ impl PanelText {
             "Screen recording",
             "Copy text from screen",
             "Color picker",
+            "Scrolling page",
         ],
         escape: "esc",
         full_screen: "Full screen",
@@ -144,13 +148,20 @@ impl PanelText {
             "Drag to select an area · Click a window to record it",
             "Drag over the text · Click a window to copy all of its text",
             "Click to copy the color · Arrow keys move by one pixel",
+            "Click a window to capture its page to the end · Drag over the part that scrolls",
         ],
         hint_keys: ["Enter", "esc"],
         copied: "Copied",
     };
 
     pub const RUSSIAN: Self = Self {
-        modes: ["Скриншот", "Запись экрана", "Текст с экрана", "Пипетка"],
+        modes: [
+            "Скриншот",
+            "Запись экрана",
+            "Текст с экрана",
+            "Пипетка",
+            "С прокруткой",
+        ],
         escape: "esc",
         full_screen: "Весь экран",
         hints: [
@@ -158,6 +169,7 @@ impl PanelText {
             "Протяните, чтобы выделить область · Кликните по окну, чтобы записать его",
             "Обведите текст · Кликните по окну, чтобы скопировать весь его текст",
             "Кликните, чтобы скопировать цвет · Стрелки сдвигают на один пиксель",
+            "Кликните по окну, чтобы снять страницу до конца · Или обведите то, что прокручивается",
         ],
         hint_keys: ["Enter", "esc"],
         copied: "Скопировано",
@@ -170,10 +182,10 @@ pub struct PanelLayout {
     pub scale: f64,
     pub text: &'static PanelText,
     pub bar: Rect,
-    pub modes: [Rect; 4],
+    pub modes: [Rect; 5],
     pub escape: Rect,
     /// The hint of each mode.
-    pub hints: [HintLayout; 4],
+    pub hints: [HintLayout; 5],
     pub full_screen: Rect,
 }
 
@@ -267,7 +279,7 @@ pub(crate) fn layout(
         .fold(MODE_BUTTON.0 * s, |widest, label| {
             widest.max(label + 2.0 * MODE_LABEL_PADDING * s)
         });
-    let bar_width = 4.0 * button_width + (3.0 * BAR_GAP + 2.0 * BAR_PADDING) * s;
+    let bar_width = 5.0 * button_width + (4.0 * BAR_GAP + 2.0 * BAR_PADDING) * s;
     let bar_height = (MODE_BUTTON.1 + 2.0 * BAR_PADDING) * s;
     let group = centered(
         area,
@@ -278,7 +290,7 @@ pub(crate) fn layout(
     let bar = Rect::new(group.x0, group.y0, group.x0 + bar_width, group.y1).round();
     let escape = Rect::new(group.x1 - ESCAPE_SIZE * s, group.y0, group.x1, group.y1).round();
     let modes = std::array::from_fn(|i| {
-        #[expect(clippy::cast_precision_loss, reason = "four buttons")]
+        #[expect(clippy::cast_precision_loss, reason = "five buttons")]
         let x = bar.x0 + BAR_PADDING * s + i as f64 * (button_width + BAR_GAP * s);
         let y = bar.y0 + BAR_PADDING * s;
         Rect::new(x, y, x + button_width, y + MODE_BUTTON.1 * s).round()
@@ -644,6 +656,22 @@ fn draw_mode_icon(scene: &mut Scene, mode: CaptureMode, center: Point, s: f64, c
                 color,
             );
         }
+        CaptureMode::Scrolling => {
+            stroke_path(
+                scene,
+                &icon_path(
+                    center,
+                    s,
+                    &[
+                        &[(2.5, 5.0), (2.5, 1.5), (12.5, 1.5), (12.5, 5.0)],
+                        &[(7.5, 4.5), (7.5, 13.0)],
+                        &[(4.5, 10.0), (7.5, 13.0), (10.5, 10.0)],
+                    ],
+                ),
+                width,
+                color,
+            );
+        }
         CaptureMode::ColorPicker => {
             let tip = center + Vec2::new(-5.0 * s, 5.0 * s);
             let neck = center + Vec2::new(2.0 * s, -2.0 * s);
@@ -725,7 +753,7 @@ mod tests {
         assert_eq!(layout.hints[0].plate.y1, 1080.0 - 16.0);
         assert_eq!(layout.hints[0].plate.height(), 32.0);
         assert_eq!(layout.bar.y1, layout.hints[0].plate.y0 - 8.0);
-        assert_eq!(layout.bar.size(), (478.0, 56.0).into());
+        assert_eq!(layout.bar.size(), (596.0, 56.0).into());
         assert_eq!(layout.escape.size(), (56.0, 56.0).into());
         assert_eq!(layout.escape.x0 - layout.bar.x1, 8.0);
         let group_center = f64::midpoint(layout.bar.x0, layout.escape.x1);
@@ -745,7 +773,7 @@ mod tests {
                 assert!((pair[1].width() - pair[0].width()).abs() <= 1.0);
                 assert_eq!(pair[0].height(), 48.0);
             }
-            assert!((layout.modes[3].x1 - (layout.bar.x1 - 4.0)).abs() <= 1.0);
+            assert!((layout.modes[4].x1 - (layout.bar.x1 - 4.0)).abs() <= 1.0);
         }
     }
 
@@ -788,7 +816,7 @@ mod tests {
     fn layout_scales_with_the_monitor() {
         let small = russian_on((1920, 1080), 1.0);
         let large = russian_on((2880, 1620), 1.5);
-        assert_eq!(large.bar.size(), (717.0, 84.0).into());
+        assert_eq!(large.bar.size(), (894.0, 84.0).into());
         assert_eq!(large.hints[0].plate.y1, 1620.0 - 24.0);
         assert!(large.hints[0].plate.width() > small.hints[0].plate.width() * 1.4);
         assert!(
@@ -852,7 +880,8 @@ mod tests {
             [
                 CaptureMode::Screenshot,
                 CaptureMode::Text,
-                CaptureMode::ColorPicker
+                CaptureMode::ColorPicker,
+                CaptureMode::Scrolling
             ]
         );
     }
@@ -874,7 +903,7 @@ mod tests {
         assert_eq!(CaptureMode::from_number(1), Some(CaptureMode::Screenshot));
         assert_eq!(CaptureMode::from_number(3), Some(CaptureMode::Text));
         assert_eq!(CaptureMode::from_number(0), None);
-        assert_eq!(CaptureMode::from_number(5), None);
+        assert_eq!(CaptureMode::from_number(6), None);
         assert_eq!(CaptureMode::ColorPicker.index(), 3);
     }
 }

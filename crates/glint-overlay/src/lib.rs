@@ -525,13 +525,19 @@ mod tests {
         let layout = glint_render::PanelLayout {
             scale: 1.0,
             text: &PanelText::ENGLISH,
-            bar: kurbo::Rect::new(100.0, 996.0, 520.0, 1044.0),
-            modes: [button(104.0), button(206.0), button(308.0), button(410.0)],
-            escape: kurbo::Rect::new(530.0, 996.0, 578.0, 1044.0),
+            bar: kurbo::Rect::new(100.0, 996.0, 620.0, 1044.0),
+            modes: [
+                button(104.0),
+                button(206.0),
+                button(308.0),
+                button(410.0),
+                button(512.0),
+            ],
+            escape: kurbo::Rect::new(630.0, 996.0, 678.0, 1044.0),
             hints: [glint_render::HintLayout {
                 plate: kurbo::Rect::new(100.0, 1050.0, 578.0, 1070.0),
                 chips: [kurbo::Rect::ZERO; 2],
-            }; 4],
+            }; 5],
             full_screen: kurbo::Rect::new(250.0, 16.0, 400.0, 48.0),
         };
         PanelState::new(vec![(SCREEN, layout)], None)
@@ -566,7 +572,7 @@ mod tests {
         apply(
             &mut session,
             &mut panels,
-            Input::Moved(Point::new(550, 1020)),
+            Input::Moved(Point::new(650, 1020)),
         );
         assert_eq!(visible_highlight(&session, &panels), Highlight::None);
         assert_eq!(
@@ -579,7 +585,7 @@ mod tests {
             apply(
                 &mut session,
                 &mut panels,
-                Input::Pressed(Point::new(550, 1020))
+                Input::Pressed(Point::new(650, 1020))
             ),
             None
         );
@@ -591,7 +597,7 @@ mod tests {
             apply(
                 &mut session,
                 &mut panels,
-                Input::Released(Point::new(550, 1020))
+                Input::Released(Point::new(650, 1020))
             ),
             Some(Outcome::Cancelled)
         );
@@ -664,9 +670,9 @@ mod tests {
             apply(
                 &mut session,
                 &mut panels,
-                Input::Released(Point::new(550, 1020))
+                Input::Released(Point::new(650, 1020))
             ),
-            Some(Outcome::Region(Rect::new(550, 700, 700, 1020)))
+            Some(Outcome::Region(Rect::new(650, 700, 700, 1020)))
         );
     }
 }

@@ -274,6 +274,19 @@ impl ChromeRenderer {
         render_rgba(&mut self.renderer, gpu, scene, width, height)
     }
 
+    /// Renders `scene` into premultiplied BGRA rows, top row first, the layout a layered window
+    /// takes.
+    pub fn render_layered(
+        &mut self,
+        gpu: &Gpu,
+        scene: &vello::Scene,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>> {
+        let rgba = render_rgba(&mut self.renderer, gpu, scene, width, height)?;
+        Ok(premultiplied_bgra(&rgba))
+    }
+
     /// Renders `scene` into a vello-compatible (`Rgba8Unorm`, storage) texture view.
     pub fn render_to_view(
         &mut self,
