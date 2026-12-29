@@ -3,6 +3,9 @@ use vello::kurbo::{Affine, Point, Rect, Vec2};
 /// Closest and farthest zoom, in screen pixels per image pixel.
 pub const ZOOM_RANGE: (f64, f64) = (0.1, 8.0);
 
+/// A capture this many times higher than the window, at full width, is a page to read from the top.
+const TALL: f64 = 2.0;
+
 /// How the document maps onto the window.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct View {
@@ -50,6 +53,20 @@ pub struct Camera {
 }
 
 impl Camera {
+    /// Fitted to the window, except for a tall page: that starts at its top, as wide as the
+    /// window allows.
+    #[must_use]
+    pub fn opening(shown: Rect, canvas: Rect) -> Self {
+        let zoom = (canvas.width() / shown.width()).clamp(ZOOM_RANGE.0, 1.0);
+        if shown.height() * zoom < canvas.height() * TALL {
+            return Self::default();
+        }
+        let half = canvas.height() / (2.0 * zoom);
+        Self {
+            manual: Some((zoom, Point::new(shown.center().x, shown.y0 + half))),
+        }
+    }
+
     #[must_use]
     pub fn view(&self, shown: Rect, canvas: Rect) -> View {
         match self.manual {
@@ -145,6 +162,20 @@ mod tests {
         assert_eq!(camera.view(SHOWN, CANVAS).zoom, ZOOM_RANGE.1);
         camera.fit();
         assert_eq!(camera.view(SHOWN, CANVAS).zoom, 0.5);
+    }
+
+    #[test]
+    fn a_tall_page_opens_at_its_top_and_the_rest_fitted() {
+        assert!(Camera::opening(SHOWN, CANVAS).is_fitted());
+        let page = Rect::new(0.0, 0.0, 2000.0, 12_000.0);
+        let view = Camera::opening(page, CANVAS).view(page, CANVAS);
+        assert_eq!(view.zoom, 0.5);
+        assert_eq!(view.to_image(Point::ZERO), Point::ZERO);
+        let narrow = Rect::new(0.0, 0.0, 400.0, 12_000.0);
+        assert_eq!(
+            Camera::opening(narrow, CANVAS).view(narrow, CANVAS).zoom,
+            1.0
+        );
     }
 
     #[test]

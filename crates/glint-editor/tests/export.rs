@@ -151,6 +151,7 @@ fn every_annotation_lands_on_the_export_and_the_overlay_does_not() {
             typing: None,
             pixel: 0.0,
             whole_image: true,
+            window: None,
         },
     );
     let with_frame = renderer.render_rgba(&gpu, &scene, 320, 240).unwrap();
@@ -423,4 +424,30 @@ fn a_machine_without_a_graphics_card_can_still_export() {
         pixel(&source, 60, 120),
         "untouched capture"
     );
+}
+
+#[test]
+fn a_page_taller_than_any_texture_is_exported_whole() {
+    let source = {
+        let mut page = gradient(120, 9000);
+        for (index, pixel) in page.pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            pixel[2] = (index / 120 / 256) as u8 * 7;
+        }
+        page
+    };
+    let mut editor = Editor::new(Document::new(120, 9000, 1.0));
+    drag(&mut editor, Tool::Line, (10.0, 4096.0), (110.0, 4096.0));
+    let gpu = Gpu::new().expect("a DX12 adapter is available");
+    let mut renderer = ChromeRenderer::new(&gpu).unwrap();
+    let image = Painter::new(source.clone())
+        .export(&gpu, &mut renderer, editor.document())
+        .unwrap();
+    assert_eq!((image.width, image.height), (120, 9000));
+    for y in [0, 2047, 2048, 4000, 6143, 6144, 8191, 8192, 8999] {
+        assert_eq!(pixel(&image, 60, y), pixel(&source, 60, y), "row {y}");
+    }
+    let red = PALETTE[0].to_rgba8();
+    for y in [4095, 4096] {
+        assert_eq!(pixel(&image, 60, y), [red.b, red.g, red.r, 255], "row {y}");
+    }
 }

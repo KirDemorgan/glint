@@ -448,6 +448,7 @@ impl EditorWindow {
         // SAFETY: shows the window this value owns.
         let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
         glint_platform::bring_to_front(hwnd);
+        window.camera = Camera::opening(window.shown_area(), window.toolbar.canvas);
         window.update_cursor();
         Ok(window)
     }
@@ -1047,6 +1048,7 @@ impl EditorWindow {
             typing: self.editor.typing(),
             pixel: 1.0 / view.zoom,
             whole_image: cropping,
+            window: Some(window),
         };
         self.painter
             .paint(&mut scene, self.editor.document(), view.transform, overlay);

@@ -15,6 +15,7 @@ use vello::peniko::{
 };
 
 use crate::document::arrow_curve;
+use crate::picture::Picture;
 use crate::{Annotation, AnnotationId, Beautify, Document, Handle, Shape};
 
 /// Mosaic block size in logical pixels; scaled by the capture's display scale.
@@ -26,6 +27,16 @@ const REDACT: Color = Color::from_rgb8(18, 18, 20);
 const SPOTLIGHT_DIM: Color = Color::from_rgba8(0, 0, 0, 150);
 const TEXT_SHADOW: Color = Color::from_rgba8(0, 0, 0, 110);
 
+/// Exports are rendered in strips of this height, as a texture holds no more than 8192 rows.
+const EXPORT_ROWS: u32 = 4096;
+
+/// The part of the document to paint, and the part of the scene that will be seen.
+#[derive(Debug, Clone, Copy)]
+struct Sight {
+    area: Rect,
+    window: Option<Rect>,
+}
+
 /// What the editor draws over the document while it is being edited.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Overlay {
@@ -36,13 +47,15 @@ pub struct Overlay {
     pub pixel: f64,
     /// Shows the whole capture instead of the crop, while the crop is being changed.
     pub whole_image: bool,
+    /// The part of the scene that will be seen; everything when unknown.
+    pub window: Option<Rect>,
 }
 
 /// Draws a document: the capture, its annotations, and the editing overlay.
 #[derive(Debug)]
 pub struct Painter {
     frame: Frame,
-    image: ImageData,
+    picture: Picture,
     text: Typesetter,
     mosaics: HashMap<[u64; 4], ImageData>,
     lenses: HashMap<AnnotationId, Glass>,
@@ -60,16 +73,9 @@ struct Glass {
 impl Painter {
     #[must_use]
     pub fn new(frame: Frame) -> Self {
-        let image = ImageData {
-            data: Blob::from(frame.pixels.clone()),
-            format: ImageFormat::Bgra8,
-            alpha_type: ImageAlphaType::Alpha,
-            width: frame.width,
-            height: frame.height,
-        };
         Self {
+            picture: Picture::new(&frame),
             frame,
-            image,
             text: Typesetter::new(),
             mosaics: HashMap::new(),
             lenses: HashMap::new(),
@@ -107,7 +113,17 @@ impl Painter {
         );
         let mut used = Vec::new();
         let all = document.contents.annotations.len();
-        self.paint_content(scene, document, visible, all, view, &mut used);
+        self.paint_content(
+            scene,
+            document,
+            Sight {
+                area: visible,
+                window: overlay.window,
+            },
+            all,
+            view,
+            &mut used,
+        );
         self.mosaics.retain(|key, _| used.contains(key));
         scene.pop_layer();
 
@@ -136,13 +152,13 @@ impl Painter {
         }
     }
 
-    /// The capture over `area`, blank where the image ends, with the spotlights and the first
+    /// The capture over `sight.area`, blank where the image ends, with the spotlights and the first
     /// `upto` annotations.
     fn paint_content(
         &mut self,
         scene: &mut Scene,
         document: &Document,
-        area: Rect,
+        Sight { area, window }: Sight,
         upto: usize,
         view: Affine,
         used: &mut Vec<[u64; 4]>,
@@ -150,7 +166,7 @@ impl Painter {
         if !document.bounds().contains_rect(area) {
             scene.fill(Fill::NonZero, view, BLANK, None, &area);
         }
-        scene.draw_image(&ImageBrush::new(self.image.clone()), view);
+        self.picture.draw(scene, view, window);
         paint_spotlights(scene, document, area, view);
         for annotation in &document.contents.annotations[..upto] {
             self.paint_annotation(scene, document, annotation, view, used);
@@ -196,11 +212,14 @@ impl Painter {
             }
             let mut under = Scene::new();
             let mut used = Vec::new();
-            let area = document.crop_reach();
+            let sight = Sight {
+                area: document.crop_reach(),
+                window: Some(lens.reach()),
+            };
             self.paint_content(
                 &mut under,
                 document,
-                area,
+                sight,
                 index,
                 Affine::IDENTITY,
                 &mut used,
@@ -394,20 +413,27 @@ impl Painter {
         let top = visible.y0.round();
         let width = (visible.width().round() as u32).max(1);
         let height = (visible.height().round() as u32).max(1);
-        let mut scene = Scene::new();
-        self.paint(
-            &mut scene,
-            document,
-            Affine::translate((-left, -top)),
-            Overlay::default(),
-        );
-        let rgba = renderer.render_rgba(gpu, &scene, width, height)?;
-        let pixels = rgba
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|&[r, g, b, a]| [b, g, r, a])
-            .collect();
+        let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
+        for start in (0..height).step_by(EXPORT_ROWS as usize) {
+            let rows = EXPORT_ROWS.min(height - start);
+            let mut scene = Scene::new();
+            self.paint(
+                &mut scene,
+                document,
+                Affine::translate((-left, -top - f64::from(start))),
+                Overlay {
+                    window: Some(Rect::new(0.0, 0.0, f64::from(width), f64::from(rows))),
+                    ..Overlay::default()
+                },
+            );
+            let rgba = renderer.render_rgba(gpu, &scene, width, rows)?;
+            pixels.extend(
+                rgba.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .flat_map(|&[r, g, b, a]| [b, g, r, a]),
+            );
+        }
         let origin = self.frame.bounds;
         Ok(Frame {
             monitor: self.frame.monitor,
