@@ -126,7 +126,7 @@ pub(crate) fn find_motion(
                     );
                 }
             }
-            (total >= needed).then(|| (shift, found as f64 / total as f64))
+            (total >= needed).then_some((shift, found as f64 / total as f64))
         })
         .collect();
     let best = scores.iter().map(|&(_, score)| score).fold(0.0, f64::max);
