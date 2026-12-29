@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Color picker: press 4 in the overlay and click any pixel to copy its color. The arrow keys move the
+  pointer one pixel at a time.
+
 ## 0.2.0
 
 - Copy text from the screen: press 3 in the overlay, then pick a region, a window or the whole

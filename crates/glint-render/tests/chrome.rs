@@ -176,7 +176,7 @@ fn with_panels(opacity: f32) -> (Vec<u8>, glint_render::PanelLayout) {
         }),
     };
     let source = frame(PW, PH, |_, _| GRAY);
-    let glass = layout.glass(opacity);
+    let glass = layout.glass(opacity, CaptureMode::Screenshot);
     (
         composite_with_glass(&source, 0.0, Some(&chrome), &glass),
         layout,

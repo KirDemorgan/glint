@@ -1,7 +1,7 @@
 //! Renders the capture overlay to a PNG, over a fresh screenshot of the primary monitor or over a
 //! given picture of a desktop.
 //!
-//! `cargo run -p glint-render --example chrome_preview -- <out.png> [desktop.png scale [en]]`
+//! `cargo run -p glint-render --example chrome_preview -- <out.png> [desktop.png scale [en [picker]]]`
 
 #[path = "../tests/common/mod.rs"]
 mod common;
@@ -9,7 +9,8 @@ mod common;
 use glint_capture::Frame;
 use glint_platform::MonitorId;
 use glint_render::{
-    CaptureMode, Chrome, ChromeHighlight, ChromeRenderer, Gpu, PanelControl, PanelText, PanelsView,
+    CaptureMode, Chrome, ChromeHighlight, ChromeRenderer, Gpu, Loupe, PanelControl, PanelText,
+    PanelsView,
 };
 use vello::kurbo::Rect;
 use windows::Win32::UI::HiDpi::{
@@ -24,7 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let out = args
         .next()
-        .ok_or("usage: chrome_preview <out.png> [desktop.png scale [en]]")?;
+        .ok_or("usage: chrome_preview <out.png> [desktop.png scale [en [picker]]]")?;
     let (frame, scale, work_area) = match args.next() {
         Some(desktop) => {
             let scale: f64 = args.next().ok_or("scale after the desktop")?.parse()?;
@@ -41,23 +42,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &PanelText::RUSSIAN
     };
 
+    let picking = args.next().as_deref() == Some("picker");
+    let selected = if picking {
+        CaptureMode::ColorPicker
+    } else {
+        CaptureMode::Screenshot
+    };
+
     let (w, h) = (f64::from(frame.width), f64::from(frame.height));
     let rect = Rect::new(w * 0.3, h * 0.3, w * 0.62, h * 0.66).round();
     let layout = ChromeRenderer::new(&Gpu::new()?)?.panel_layout(work_area, scale, text);
-    let glass = layout.glass(1.0);
+    let glass = layout.glass(1.0, selected);
     let chrome = Chrome {
         width: frame.width,
         height: frame.height,
         scale,
-        dim: 0.26,
-        highlight: ChromeHighlight::Region {
-            rect,
-            label: format!("{} × {}", rect.width(), rect.height()),
+        dim: if picking { 0.0 } else { 0.26 },
+        highlight: if picking {
+            ChromeHighlight::None
+        } else {
+            ChromeHighlight::Region {
+                rect,
+                label: format!("{} × {}", rect.width(), rect.height()),
+            }
         },
-        loupe: None,
+        loupe: picking.then(|| {
+            let middle = (
+                frame.width.cast_signed() / 2,
+                frame.height.cast_signed() / 2,
+            );
+            Loupe::sample(&frame, middle)
+        }),
         panels: Some(PanelsView {
             layout,
-            selected: CaptureMode::Screenshot,
+            selected,
             hovered: Some(PanelControl::FullScreen),
             opacity: 1.0,
         }),

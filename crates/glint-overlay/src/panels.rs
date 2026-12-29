@@ -60,7 +60,7 @@ impl PanelState {
         self.is_shown()
             && self
                 .active_layout()
-                .is_some_and(|(layout, local)| layout.covers(local(point)))
+                .is_some_and(|(layout, local)| layout.covers(local(point), self.mode))
     }
 
     /// Starts a click on the panels. Returns `false` when the press belongs to the capture.
@@ -143,7 +143,7 @@ impl PanelState {
 
     pub(crate) fn glass(&self, index: usize) -> Vec<GlassPane> {
         self.visible_opacity(index)
-            .map(|opacity| self.screens[index].1.glass(opacity))
+            .map(|opacity| self.screens[index].1.glass(opacity, self.mode))
             .unwrap_or_default()
     }
 
@@ -162,7 +162,7 @@ impl PanelState {
             return None;
         }
         let (layout, local) = self.active_layout()?;
-        layout.hit(local(point))
+        layout.hit(local(point), self.mode)
     }
 
     fn active_layout(&self) -> Option<(&PanelLayout, impl Fn(Point) -> kurbo::Point)> {
@@ -193,8 +193,10 @@ mod tests {
             bar: kurbo::Rect::new(100.0, 996.0, 520.0, 1044.0),
             modes: [button(104.0), button(206.0), button(308.0), button(410.0)],
             escape: kurbo::Rect::new(530.0, 996.0, 578.0, 1044.0),
-            hint: kurbo::Rect::new(100.0, 1050.0, 578.0, 1070.0),
-            hint_chips: [kurbo::Rect::ZERO; 2],
+            hints: [glint_render::HintLayout {
+                plate: kurbo::Rect::new(100.0, 1050.0, 578.0, 1070.0),
+                chips: [kurbo::Rect::ZERO; 2],
+            }; 4],
             full_screen: kurbo::Rect::new(250.0, 16.0, 400.0, 48.0),
         }
     }
@@ -280,7 +282,7 @@ mod tests {
         for (x, mode) in [
             (358, CaptureMode::Text),
             (256, CaptureMode::Text),
-            (460, CaptureMode::Text),
+            (460, CaptureMode::ColorPicker),
             (150, CaptureMode::Screenshot),
         ] {
             assert!(panels.press(on_primary(x, 1020)));

@@ -228,6 +228,8 @@ impl<'a> Overlay<'a> {
             for event in input::drain() {
                 if event == Input::CopyColor {
                     self.copy_color(session);
+                } else if let Input::Nudge(dx, dy) = event {
+                    input::nudge_pointer(dx, dy);
                 } else if let Some(outcome) = apply(session, &mut self.panels, event) {
                     return Ok(outcome);
                 }
@@ -257,8 +259,8 @@ impl<'a> Overlay<'a> {
     /// The loupe for the monitor at `index`, when it is wanted and the pointer is there.
     fn loupe(&self, session: &SelectionSession, index: usize) -> Option<Loupe> {
         let pointer = session.pointer()?;
-        let wanted =
-            session.is_dragging() || (input::control_down() && !self.panels.covers(pointer));
+        let asked = self.mode() == CaptureMode::ColorPicker || input::control_down();
+        let wanted = session.is_dragging() || (asked && !self.panels.covers(pointer));
         let bounds = self.screens.get(index)?.monitor.bounds;
         if !wanted || !bounds.contains(pointer) {
             return None;
@@ -295,6 +297,9 @@ impl<'a> Overlay<'a> {
         for (index, screen) in self.screens.iter().enumerate() {
             let mut chrome = chrome_for(&screen.monitor, shown, self.panels.view(index));
             chrome.loupe = self.loupe(session, index);
+            if self.mode() == CaptureMode::ColorPicker {
+                chrome.dim = 0.0;
+            }
             renderers.chrome.render(gpu, &screen.frozen, &chrome)?;
         }
 
@@ -334,6 +339,9 @@ impl<'a> Overlay<'a> {
 
 /// The session's highlight, except that a window hidden behind the panels is not offered.
 fn visible_highlight(session: &SelectionSession, panels: &PanelState) -> Highlight {
+    if panels.mode() == CaptureMode::ColorPicker {
+        return Highlight::None;
+    }
     let behind_panels = session.pointer().is_some_and(|point| panels.covers(point));
     if behind_panels && !session.is_dragging() {
         Highlight::None
@@ -343,10 +351,15 @@ fn visible_highlight(session: &SelectionSession, panels: &PanelState) -> Highlig
 }
 
 fn apply(session: &mut SelectionSession, panels: &mut PanelState, event: Input) -> Option<Outcome> {
+    let picking = panels.mode() == CaptureMode::ColorPicker;
     let outcome = match event {
         Input::Moved(point) => {
             panels.pointer_moved(point);
             session.pointer_moved(point, input::modifiers());
+            None
+        }
+        Input::Pressed(point) if picking => {
+            panels.press(point);
             None
         }
         Input::Pressed(point) => {
@@ -361,6 +374,9 @@ fn apply(session: &mut SelectionSession, panels: &mut PanelState, event: Input) 
                 PanelAction::FullScreen(bounds) => Outcome::Region(bounds),
             })
         }
+        Input::Released(point) if picking => {
+            (!panels.covers(point)).then_some(Outcome::Pixel(point))
+        }
         Input::Released(point) => session.pointer_released(point, input::modifiers()),
         Input::ModifiersChanged => {
             if let Some(point) = session.pointer() {
@@ -368,6 +384,10 @@ fn apply(session: &mut SelectionSession, panels: &mut PanelState, event: Input) 
             }
             None
         }
+        Input::Confirm if picking => session
+            .pointer()
+            .filter(|&point| !panels.covers(point))
+            .map(Outcome::Pixel),
         Input::Confirm => {
             let full_screen = Outcome::Region(panels.active_bounds());
             match visible_highlight(session, panels) {
@@ -376,7 +396,7 @@ fn apply(session: &mut SelectionSession, panels: &mut PanelState, event: Input) 
             }
         }
         Input::Cancel => Some(Outcome::Cancelled),
-        Input::CopyColor => None,
+        Input::CopyColor | Input::Nudge(..) => None,
         Input::Mode(mode) => {
             panels.choose(mode);
             None
@@ -508,8 +528,10 @@ mod tests {
             bar: kurbo::Rect::new(100.0, 996.0, 520.0, 1044.0),
             modes: [button(104.0), button(206.0), button(308.0), button(410.0)],
             escape: kurbo::Rect::new(530.0, 996.0, 578.0, 1044.0),
-            hint: kurbo::Rect::new(100.0, 1050.0, 578.0, 1070.0),
-            hint_chips: [kurbo::Rect::ZERO; 2],
+            hints: [glint_render::HintLayout {
+                plate: kurbo::Rect::new(100.0, 1050.0, 578.0, 1070.0),
+                chips: [kurbo::Rect::ZERO; 2],
+            }; 4],
             full_screen: kurbo::Rect::new(250.0, 16.0, 400.0, 48.0),
         };
         PanelState::new(vec![(SCREEN, layout)], None)
@@ -588,6 +610,35 @@ mod tests {
             ),
             Some(Outcome::Region(SCREEN))
         );
+    }
+
+    #[test]
+    fn the_color_picker_takes_one_pixel_and_highlights_nothing() {
+        let (mut session, mut panels) = (session(), panels());
+        let mut act = |event| apply(&mut session, &mut panels, event);
+        act(Input::Mode(CaptureMode::ColorPicker));
+        act(Input::Moved(Point::new(50, 60)));
+        assert_eq!(
+            act(Input::Confirm),
+            Some(Outcome::Pixel(Point::new(50, 60)))
+        );
+        assert_eq!(act(Input::Pressed(Point::new(50, 60))), None);
+        assert_eq!(act(Input::Moved(Point::new(80, 90))), None);
+        assert_eq!(
+            act(Input::Released(Point::new(80, 90))),
+            Some(Outcome::Pixel(Point::new(80, 90)))
+        );
+        assert_eq!(act(Input::Pressed(Point::new(205, 1020))), None);
+        assert_eq!(
+            act(Input::Released(Point::new(205, 1020))),
+            None,
+            "the bar is not a color to pick"
+        );
+        act(Input::Moved(Point::new(205, 1020)));
+        assert_eq!(act(Input::Confirm), None);
+        act(Input::Moved(Point::new(50, 60)));
+        assert!(!session.is_dragging());
+        assert_eq!(visible_highlight(&session, &panels), Highlight::None);
     }
 
     #[test]

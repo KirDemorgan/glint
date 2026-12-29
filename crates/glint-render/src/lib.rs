@@ -20,7 +20,7 @@ pub use frozen::{FrozenFrame, FrozenFrameRenderer, GlassPane, MAX_GLASS_PANES};
 pub use gpu::Gpu;
 pub use lens::{GlassLens, LensLayer};
 pub use loupe::{LOUPE_SPAN, Loupe};
-pub use panels::{CaptureMode, PanelControl, PanelLayout, PanelText, PanelsView};
+pub use panels::{CaptureMode, HintLayout, PanelControl, PanelLayout, PanelText, PanelsView};
 pub use parley::FontWeight;
 pub use text::{Line, TextStyle, Typesetter};
 pub use theme::{Oklch, SIGNATURE_HUE, Theme, set_theme, theme};

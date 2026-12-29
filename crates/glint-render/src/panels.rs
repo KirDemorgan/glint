@@ -84,7 +84,13 @@ impl CaptureMode {
     /// Modes that are not built yet are shown, but cannot be chosen.
     #[must_use]
     pub fn is_available(self) -> bool {
-        matches!(self, Self::Screenshot | Self::Text)
+        !matches!(self, Self::Recording)
+    }
+
+    /// Whether capturing the whole monitor makes sense, which the button at the top does.
+    #[must_use]
+    pub fn takes_full_screen(self) -> bool {
+        !matches!(self, Self::ColorPicker)
     }
 
     /// The mode with this number on its button, counted from 1.
@@ -115,7 +121,8 @@ pub struct PanelText {
     pub modes: [&'static str; 4],
     pub escape: &'static str,
     pub full_screen: &'static str,
-    pub hint: &'static str,
+    /// What to do in each mode.
+    pub hints: [&'static str; 4],
     /// Keys shown as chips after the hint.
     pub hint_keys: [&'static str; 2],
     /// Shown under the loupe once its colour is copied.
@@ -132,7 +139,12 @@ impl PanelText {
         ],
         escape: "esc",
         full_screen: "Full screen",
-        hint: "Drag to select an area · Click a window to capture it",
+        hints: [
+            "Drag to select an area · Click a window to capture it",
+            "Drag to select an area · Click a window to record it",
+            "Drag over the text · Click a window to copy all of its text",
+            "Click to copy the color · Arrow keys move by one pixel",
+        ],
         hint_keys: ["Enter", "esc"],
         copied: "Copied",
     };
@@ -141,7 +153,12 @@ impl PanelText {
         modes: ["Скриншот", "Запись экрана", "Текст с экрана", "Пипетка"],
         escape: "esc",
         full_screen: "Весь экран",
-        hint: "Протяните, чтобы выделить область · Кликните по окну, чтобы снять его",
+        hints: [
+            "Протяните, чтобы выделить область · Кликните по окну, чтобы снять его",
+            "Протяните, чтобы выделить область · Кликните по окну, чтобы записать его",
+            "Обведите текст · Кликните по окну, чтобы скопировать весь его текст",
+            "Кликните, чтобы скопировать цвет · Стрелки сдвигают на один пиксель",
+        ],
         hint_keys: ["Enter", "esc"],
         copied: "Скопировано",
     };
@@ -155,17 +172,23 @@ pub struct PanelLayout {
     pub bar: Rect,
     pub modes: [Rect; 4],
     pub escape: Rect,
-    pub hint: Rect,
-    /// Where each hint key chip sits inside [`Self::hint`].
-    pub hint_chips: [Rect; 2],
+    /// The hint of each mode.
+    pub hints: [HintLayout; 4],
     pub full_screen: Rect,
+}
+
+/// Where a hint and its key chips sit.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct HintLayout {
+    pub plate: Rect,
+    pub chips: [Rect; 2],
 }
 
 impl PanelLayout {
     /// The control under `point`, if any.
     #[must_use]
-    pub fn hit(&self, point: Point) -> Option<PanelControl> {
-        if self.full_screen.contains(point) {
+    pub fn hit(&self, point: Point, selected: CaptureMode) -> Option<PanelControl> {
+        if selected.takes_full_screen() && self.full_screen.contains(point) {
             return Some(PanelControl::FullScreen);
         }
         if self.escape.contains(point) {
@@ -181,10 +204,10 @@ impl PanelLayout {
     /// Whether `point` is over a panel that takes the pointer, so nothing under it is
     /// highlighted. The hint only informs and lets the pointer through.
     #[must_use]
-    pub fn covers(&self, point: Point) -> bool {
-        [self.bar, self.escape, self.full_screen]
-            .iter()
-            .any(|rect| rect.contains(point))
+    pub fn covers(&self, point: Point, selected: CaptureMode) -> bool {
+        self.bar.contains(point)
+            || self.escape.contains(point)
+            || (selected.takes_full_screen() && self.full_screen.contains(point))
     }
 
     /// The frosted areas behind the panels, faded by `opacity`.
@@ -193,24 +216,28 @@ impl PanelLayout {
         clippy::cast_possible_truncation,
         reason = "pixel coordinates fit in f32"
     )]
-    pub fn glass(&self, opacity: f32) -> Vec<GlassPane> {
+    pub fn glass(&self, opacity: f32, selected: CaptureMode) -> Vec<GlassPane> {
         let s = self.scale;
-        [
+        let hint = self.hints[selected.index()].plate;
+        let mut panes = vec![
             (self.bar, BAR_RADIUS * s),
             (self.escape, BAR_RADIUS * s),
-            (self.hint, self.hint.height() / 2.0),
-            (self.full_screen, self.full_screen.height() / 2.0),
-        ]
-        .into_iter()
-        .map(|(rect, radius)| GlassPane {
-            left: rect.x0 as f32,
-            top: rect.y0 as f32,
-            right: rect.x1 as f32,
-            bottom: rect.y1 as f32,
-            radius: radius as f32,
-            opacity,
-        })
-        .collect()
+            (hint, hint.height() / 2.0),
+        ];
+        if selected.takes_full_screen() {
+            panes.push((self.full_screen, self.full_screen.height() / 2.0));
+        }
+        panes
+            .into_iter()
+            .map(|(rect, radius)| GlassPane {
+                left: rect.x0 as f32,
+                top: rect.y0 as f32,
+                right: rect.x1 as f32,
+                bottom: rect.y1 as f32,
+                radius: radius as f32,
+                opacity,
+            })
+            .collect()
     }
 }
 
@@ -230,28 +257,9 @@ pub(crate) fn layout(
     s: f64,
     text: &'static PanelText,
 ) -> PanelLayout {
-    let hint_width = text_setter.line(text.hint, HINT_STYLE, s).size().width;
-    let chip_widths = text
-        .hint_keys
-        .map(|key| chip_width(text_setter.line(key, LABEL_STYLE, s).size().width, s));
-    let hint_total = 2.0 * HINT_PADDING * s
-        + hint_width
-        + chip_widths.iter().map(|w| w + CHIP_GAP * s).sum::<f64>();
-    let hint = centered(
-        area,
-        area.y1 - EDGE_MARGIN * s - HINT_HEIGHT * s,
-        hint_total,
-        HINT_HEIGHT * s,
-    );
-    let mut chip_x = hint.x0 + HINT_PADDING * s + hint_width;
-    let chip_y = hint.center().y - CHIP_HEIGHT * s / 2.0;
-    let hint_chips = chip_widths.map(|chip| {
-        chip_x += CHIP_GAP * s;
-        let rect = Rect::new(chip_x, chip_y, chip_x + chip, chip_y + CHIP_HEIGHT * s).round();
-        chip_x += chip;
-        rect
-    });
-
+    let hints = text
+        .hints
+        .map(|label| hint_layout(text_setter, area, s, label, text.hint_keys));
     let button_width = text
         .modes
         .iter()
@@ -263,7 +271,7 @@ pub(crate) fn layout(
     let bar_height = (MODE_BUTTON.1 + 2.0 * BAR_PADDING) * s;
     let group = centered(
         area,
-        hint.y0 - HINT_GAP * s - bar_height,
+        hints[0].plate.y0 - HINT_GAP * s - bar_height,
         bar_width + (ESCAPE_GAP + ESCAPE_SIZE) * s,
         bar_height,
     );
@@ -293,10 +301,39 @@ pub(crate) fn layout(
         bar,
         modes,
         escape,
-        hint,
-        hint_chips,
+        hints,
         full_screen,
     }
+}
+
+fn hint_layout(
+    text_setter: &mut Typesetter,
+    area: Rect,
+    s: f64,
+    label: &str,
+    keys: [&str; 2],
+) -> HintLayout {
+    let hint_width = text_setter.line(label, HINT_STYLE, s).size().width;
+    let chip_widths =
+        keys.map(|key| chip_width(text_setter.line(key, LABEL_STYLE, s).size().width, s));
+    let hint_total = 2.0 * HINT_PADDING * s
+        + hint_width
+        + chip_widths.iter().map(|w| w + CHIP_GAP * s).sum::<f64>();
+    let hint = centered(
+        area,
+        area.y1 - EDGE_MARGIN * s - HINT_HEIGHT * s,
+        hint_total,
+        HINT_HEIGHT * s,
+    );
+    let mut chip_x = hint.x0 + HINT_PADDING * s + hint_width;
+    let chip_y = hint.center().y - CHIP_HEIGHT * s / 2.0;
+    let chips = chip_widths.map(|chip| {
+        chip_x += CHIP_GAP * s;
+        let rect = Rect::new(chip_x, chip_y, chip_x + chip, chip_y + CHIP_HEIGHT * s).round();
+        chip_x += chip;
+        rect
+    });
+    HintLayout { plate: hint, chips }
 }
 
 fn chip_width(text_width: f64, s: f64) -> f64 {
@@ -352,7 +389,10 @@ pub(crate) fn draw(scene: &mut Scene, text_setter: &mut Typesetter, view: &Panel
         .line(layout.text.escape, SELECTED_LABEL_STYLE, s)
         .draw_centered(scene, center + Vec2::new(0.0, 9.0 * s), fade(SECONDARY));
 
-    draw_hint(scene, text_setter, layout, alpha, s);
+    draw_hint(scene, text_setter, layout, view.selected, alpha, s);
+    if !view.selected.takes_full_screen() {
+        return;
+    }
     draw_full_screen(
         scene,
         text_setter,
@@ -465,20 +505,21 @@ fn draw_hint(
     scene: &mut Scene,
     text_setter: &mut Typesetter,
     layout: &PanelLayout,
+    selected: CaptureMode,
     alpha: f32,
     s: f64,
 ) {
     let fade = |color: Color| color.multiply_alpha(alpha);
-    let hint = layout.hint;
+    let HintLayout { plate: hint, chips } = layout.hints[selected.index()];
     draw_plate(scene, hint, hint.height() / 2.0, HINT_PLATE, alpha, s);
-    let line = text_setter.line(layout.text.hint, HINT_STYLE, s);
+    let line = text_setter.line(layout.text.hints[selected.index()], HINT_STYLE, s);
     let top = hint.center().y - line.size().height / 2.0;
     line.draw(
         scene,
         Point::new(hint.x0 + HINT_PADDING * s, top),
         fade(SECONDARY),
     );
-    for (chip, key) in layout.hint_chips.iter().zip(layout.text.hint_keys) {
+    for (chip, key) in chips.iter().zip(layout.text.hint_keys) {
         fill(
             scene,
             &RoundedRect::from_rect(*chip, 6.0 * s),
@@ -667,7 +708,7 @@ mod tests {
     fn panels_stay_inside_the_work_area_clear_of_the_taskbar() {
         let area = Rect::new(0.0, 0.0, 2560.0, 1392.0);
         let primary = layout(&mut Typesetter::new(), area, 1.0, &PanelText::RUSSIAN);
-        assert_eq!(primary.hint.y1, 1392.0 - 16.0);
+        assert_eq!(primary.hints[0].plate.y1, 1392.0 - 16.0);
         let side = Rect::new(-1920.0, 0.0, 0.0, 1080.0);
         let left = layout(&mut Typesetter::new(), side, 1.0, &PanelText::RUSSIAN);
         assert!((left.bar.center().x + 960.0 + 32.0).abs() <= 1.0);
@@ -681,15 +722,15 @@ mod tests {
     #[test]
     fn bar_and_hint_stack_at_the_bottom_centre_and_full_screen_sits_on_top() {
         let layout = russian_on((1920, 1080), 1.0);
-        assert_eq!(layout.hint.y1, 1080.0 - 16.0);
-        assert_eq!(layout.hint.height(), 32.0);
-        assert_eq!(layout.bar.y1, layout.hint.y0 - 8.0);
+        assert_eq!(layout.hints[0].plate.y1, 1080.0 - 16.0);
+        assert_eq!(layout.hints[0].plate.height(), 32.0);
+        assert_eq!(layout.bar.y1, layout.hints[0].plate.y0 - 8.0);
         assert_eq!(layout.bar.size(), (478.0, 56.0).into());
         assert_eq!(layout.escape.size(), (56.0, 56.0).into());
         assert_eq!(layout.escape.x0 - layout.bar.x1, 8.0);
         let group_center = f64::midpoint(layout.bar.x0, layout.escape.x1);
         assert!((group_center - 960.0).abs() <= 1.0);
-        assert!((layout.hint.center().x - 960.0).abs() <= 1.0);
+        assert!((layout.hints[0].plate.center().x - 960.0).abs() <= 1.0);
         assert_eq!(layout.full_screen.y0, 16.0);
         assert_eq!(layout.full_screen.height(), 32.0);
         assert!((layout.full_screen.center().x - 960.0).abs() <= 1.0);
@@ -748,13 +789,13 @@ mod tests {
         let small = russian_on((1920, 1080), 1.0);
         let large = russian_on((2880, 1620), 1.5);
         assert_eq!(large.bar.size(), (717.0, 84.0).into());
-        assert_eq!(large.hint.y1, 1620.0 - 24.0);
-        assert!(large.hint.width() > small.hint.width() * 1.4);
+        assert_eq!(large.hints[0].plate.y1, 1620.0 - 24.0);
+        assert!(large.hints[0].plate.width() > small.hints[0].plate.width() * 1.4);
         assert!(
-            large
-                .hint_chips
+            large.hints[0]
+                .chips
                 .iter()
-                .all(|chip| large.hint.contains(chip.center()))
+                .all(|chip| large.hints[0].plate.contains(chip.center()))
         );
     }
 
@@ -762,34 +803,34 @@ mod tests {
     fn hits_find_the_control_under_the_pointer() {
         let layout = layout_on((1920, 1080), 1.0);
         assert_eq!(
-            layout.hit(layout.modes[2].center()),
+            layout.hit(layout.modes[2].center(), CaptureMode::Screenshot),
             Some(PanelControl::Mode(CaptureMode::Text))
         );
         assert_eq!(
-            layout.hit(layout.escape.center()),
+            layout.hit(layout.escape.center(), CaptureMode::Screenshot),
             Some(PanelControl::Escape)
         );
         assert_eq!(
-            layout.hit(layout.full_screen.center()),
+            layout.hit(layout.full_screen.center(), CaptureMode::Screenshot),
             Some(PanelControl::FullScreen)
         );
         let between = Point::new(layout.modes[0].x1 + 1.0, layout.modes[0].center().y);
-        assert_eq!(layout.hit(between), None);
+        assert_eq!(layout.hit(between, CaptureMode::Screenshot), None);
         assert!(
-            layout.covers(between),
+            layout.covers(between, CaptureMode::Screenshot),
             "the bar itself still takes the pointer"
         );
         assert!(
-            !layout.covers(layout.hint.center()),
+            !layout.covers(layout.hints[0].plate.center(), CaptureMode::Screenshot),
             "the hint lets the pointer through"
         );
-        assert!(!layout.covers(Point::new(960.0, 540.0)));
+        assert!(!layout.covers(Point::new(960.0, 540.0), CaptureMode::Screenshot));
     }
 
     #[test]
     fn glass_follows_every_panel_and_the_fade() {
         let layout = layout_on((1920, 1080), 1.0);
-        let glass = layout.glass(0.5);
+        let glass = layout.glass(0.5, CaptureMode::Text);
         assert_eq!(glass.len(), 4);
         assert!(
             glass
@@ -801,12 +842,31 @@ mod tests {
     }
 
     #[test]
-    fn screenshots_and_text_are_available_for_now() {
+    fn everything_but_recording_is_available() {
         let available: Vec<_> = CaptureMode::ALL
             .into_iter()
             .filter(|mode| mode.is_available())
             .collect();
-        assert_eq!(available, [CaptureMode::Screenshot, CaptureMode::Text]);
+        assert_eq!(
+            available,
+            [
+                CaptureMode::Screenshot,
+                CaptureMode::Text,
+                CaptureMode::ColorPicker
+            ]
+        );
+    }
+
+    #[test]
+    fn picking_a_color_has_no_full_screen_button_and_its_own_hint() {
+        let layout = layout_on((1920, 1080), 1.0);
+        let button = layout.full_screen.center();
+        let picker = CaptureMode::ColorPicker;
+        assert_eq!(layout.hit(button, picker), None);
+        assert!(!layout.covers(button, picker));
+        let glass = layout.glass(1.0, picker);
+        assert_eq!(glass.len(), 3);
+        assert!((glass[2].left - layout.hints[3].plate.x0 as f32).abs() < f32::EPSILON);
     }
 
     #[test]

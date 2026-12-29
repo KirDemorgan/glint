@@ -6,7 +6,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_3, VK_ESCAPE, VK_RETURN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_3, VK_4, VK_ESCAPE, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::{
     PostMessageW, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP,
 };
@@ -89,6 +89,14 @@ fn overlay_covers_every_monitor_and_turns_input_into_outcomes() {
         Outcome::Region(Rect::new(400, 400, 500, 480).translated(origin.x, origin.y))
     );
     assert_eq!(overlay.mode(), CaptureMode::Text);
+
+    post(first, WM_KEYDOWN, usize::from(VK_4.0), (0, 0));
+    post(first, WM_LBUTTONDOWN, 0, (60, 70));
+    post(first, WM_LBUTTONUP, 0, (60, 70));
+    assert_eq!(
+        overlay.run(&gpu, &mut renderers, &mut session).unwrap(),
+        Outcome::Pixel(Point::new(60 + origin.x, 70 + origin.y))
+    );
 
     drop(overlay);
     let after = snapshot_windows(None).unwrap();

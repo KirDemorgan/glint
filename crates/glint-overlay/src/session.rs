@@ -22,7 +22,12 @@ pub struct DragModifiers {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Region(Rect),
-    Window { id: WindowId, frame: Rect },
+    Window {
+        id: WindowId,
+        frame: Rect,
+    },
+    /// A single pixel, for its color.
+    Pixel(Point),
     Cancelled,
 }
 

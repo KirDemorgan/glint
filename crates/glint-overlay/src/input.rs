@@ -5,12 +5,12 @@ use glint_render::CaptureMode;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_0, VK_C, VK_CONTROL, VK_ESCAPE,
-    VK_MENU, VK_NUMPAD0, VK_RETURN, VK_SHIFT, VK_SPACE,
+    GetKeyState, ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_0, VK_C, VK_CONTROL, VK_DOWN,
+    VK_ESCAPE, VK_LEFT, VK_MENU, VK_NUMPAD0, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SYSKEYDOWN,
-    WM_SYSKEYUP,
+    GetCursorPos, SetCursorPos, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 use crate::DragModifiers;
@@ -29,6 +29,8 @@ pub(crate) enum Input {
     CopyColor,
     /// The number key of a capture mode.
     Mode(CaptureMode),
+    /// Move the pointer by this many pixels.
+    Nudge(i32, i32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +43,7 @@ enum Kind {
     Cancel,
     CopyColor,
     Mode(CaptureMode),
+    Nudge(i32, i32),
 }
 
 thread_local! {
@@ -74,6 +77,7 @@ pub(crate) fn handle_message(hwnd: HWND, message: u32, wparam: WPARAM, lparam: L
         Kind::Cancel => Input::Cancel,
         Kind::CopyColor => Input::CopyColor,
         Kind::Mode(mode) => Input::Mode(mode),
+        Kind::Nudge(dx, dy) => Input::Nudge(dx, dy),
     };
     QUEUE.with_borrow_mut(|queue| queue.push(input));
     true
@@ -102,8 +106,32 @@ fn classify(message: u32, wparam: WPARAM) -> Option<Kind> {
         WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP if is_modifier(key) => {
             Some(Kind::ModifiersChanged)
         }
-        WM_KEYDOWN => numbered_mode(key).map(Kind::Mode),
+        WM_KEYDOWN => arrow(key)
+            .map(|(dx, dy)| Kind::Nudge(dx, dy))
+            .or_else(|| numbered_mode(key).map(Kind::Mode)),
         _ => None,
+    }
+}
+
+fn arrow(key: VIRTUAL_KEY) -> Option<(i32, i32)> {
+    match key {
+        VK_LEFT => Some((-1, 0)),
+        VK_RIGHT => Some((1, 0)),
+        VK_UP => Some((0, -1)),
+        VK_DOWN => Some((0, 1)),
+        _ => None,
+    }
+}
+
+/// Moves the pointer on the screen, which reports back as an ordinary move.
+pub(crate) fn nudge_pointer(dx: i32, dy: i32) {
+    let mut point = POINT::default();
+    // SAFETY: `point` is a live out-parameter.
+    let moved = unsafe {
+        GetCursorPos(&raw mut point).and_then(|()| SetCursorPos(point.x + dx, point.y + dy))
+    };
+    if let Err(error) = moved {
+        tracing::debug!(%error, "could not move the pointer");
     }
 }
 
@@ -196,6 +224,18 @@ mod tests {
             assert_eq!(press(3), Some(Kind::Mode(CaptureMode::Text)));
             assert_eq!(press(0), None);
             assert_eq!(press(5), None);
+        }
+    }
+
+    #[test]
+    fn arrow_keys_nudge_the_pointer() {
+        for (code, dx, dy) in [
+            (VK_LEFT, -1, 0),
+            (VK_RIGHT, 1, 0),
+            (VK_UP, 0, -1),
+            (VK_DOWN, 0, 1),
+        ] {
+            assert_eq!(classify(WM_KEYDOWN, key(code)), Some(Kind::Nudge(dx, dy)));
         }
     }
 

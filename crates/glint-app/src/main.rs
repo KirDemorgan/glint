@@ -11,7 +11,7 @@ use glint_home::{HomeEvent, HomeText, HomeWindow};
 use glint_overlay::{Outcome, Overlay, Renderers, SelectionSession};
 use glint_platform::{Language, Monitor, Point, Rect};
 use glint_preview::{Preview, PreviewAction};
-use glint_render::{CaptureMode, Gpu};
+use glint_render::{CaptureMode, Gpu, Loupe};
 use glint_shell::{
     Autostart, BACKGROUND_FLAG, Flash, HostWindow, HotkeyHook, Icon, Installation, RELEASES_PAGE,
     SILENT_FLAG, Settings, ShellEvent, SingleInstance, TrayIcon, UNINSTALL_FLAG, wants_install,
@@ -241,8 +241,9 @@ impl App {
     fn capture_and_deliver(&mut self) {
         self.preview = None;
         match capture(&self.gpu, &mut self.renderers) {
-            Ok(Some((image, CaptureMode::Text))) => self.copy_text_from(&image),
-            Ok(Some((image, _))) => {
+            Ok(Some(Captured::Color(color))) => self.copy_color(&color),
+            Ok(Some(Captured::Image(image, CaptureMode::Text))) => self.copy_text_from(&image),
+            Ok(Some(Captured::Image(image, _))) => {
                 self.signal_capture(&image);
                 match deliver(&image, &self.settings) {
                     Ok(path) if self.settings.show_preview => self.show_preview(&image, &path),
@@ -312,6 +313,13 @@ impl App {
         }
         if self.updates.download(&scratch_folder()) {
             self.notify("Glint", self.text.updating);
+        }
+    }
+
+    fn copy_color(&mut self, color: &str) {
+        match glint_output::copy_text(color) {
+            Ok(()) => self.notify(self.text.color_copied, color),
+            Err(error) => tracing::error!(%error, "could not copy the color"),
         }
     }
 
@@ -834,7 +842,7 @@ fn excerpt(text: &str) -> String {
 fn picked_image(outcome: Outcome, frames: &[Frame]) -> Option<Frame> {
     let region = match outcome {
         Outcome::Region(region) | Outcome::Window { frame: region, .. } => region,
-        Outcome::Cancelled => return None,
+        Outcome::Pixel(_) | Outcome::Cancelled => return None,
     };
     let desktop = frames
         .iter()
@@ -843,8 +851,22 @@ fn picked_image(outcome: Outcome, frames: &[Frame]) -> Option<Frame> {
     glint_capture::compose(frames, region.intersection(desktop)?)
 }
 
+/// What the user took from the screen.
+#[derive(Debug, PartialEq, Eq)]
+enum Captured {
+    Image(Frame, CaptureMode),
+    /// The color of one pixel as `#RRGGBB`.
+    Color(String),
+}
+
+fn color_at(point: Point, frames: &[Frame]) -> Option<String> {
+    let frame = frames.iter().find(|frame| frame.bounds.contains(point))?;
+    let origin = frame.bounds.origin();
+    Some(Loupe::sample(frame, (point.x - origin.x, point.y - origin.y)).center_hex())
+}
+
 /// Lets the user pick a part of the screen and what to do with it.
-fn capture(gpu: &Gpu, renderers: &mut Renderers) -> Result<Option<(Frame, CaptureMode)>, AppError> {
+fn capture(gpu: &Gpu, renderers: &mut Renderers) -> Result<Option<Captured>, AppError> {
     let started = Instant::now();
     let monitors = glint_platform::enumerate_monitors()?;
     let frames = glint_capture::freeze_monitors(&monitors)?;
@@ -861,6 +883,9 @@ fn capture(gpu: &Gpu, renderers: &mut Renderers) -> Result<Option<(Frame, Captur
     let mode = overlay.mode();
     drop(overlay);
     tracing::info!(?outcome, ?mode, "selection made");
+    if let Outcome::Pixel(point) = outcome {
+        return Ok(color_at(point, &frames).map(Captured::Color));
+    }
     if let Outcome::Window { id, frame } = outcome {
         match glint_capture::capture_window(id, frame) {
             Ok(image) => {
@@ -869,14 +894,14 @@ fn capture(gpu: &Gpu, renderers: &mut Renderers) -> Result<Option<(Frame, Captur
                     height = image.height,
                     "window captured whole"
                 );
-                return Ok(Some((image, mode)));
+                return Ok(Some(Captured::Image(image, mode)));
             }
             Err(error) => {
                 tracing::warn!(%error, "window capture failed; cutting it from the frozen screen");
             }
         }
     }
-    Ok(picked_image(outcome, &frames).map(|image| (image, mode)))
+    Ok(picked_image(outcome, &frames).map(|image| Captured::Image(image, mode)))
 }
 
 fn cursor_position() -> Point {
@@ -1023,6 +1048,24 @@ mod tests {
         let shown = excerpt(&long);
         assert!(shown.ends_with("слово…"), "{shown}");
         assert_eq!(shown.chars().count(), 120);
+    }
+
+    #[test]
+    fn a_picked_pixel_becomes_its_color() {
+        let mut left = frame(Rect::new(-10, 0, 0, 10));
+        let right = frame(Rect::new(0, 0, 10, 10));
+        let at = (3 * 10 + 8) * 4;
+        left.pixels[at..at + 4].copy_from_slice(&[0x33, 0x22, 0x11, 255]);
+        let frames = [left, right];
+        assert_eq!(
+            color_at(Point::new(-2, 3), &frames).as_deref(),
+            Some("#112233")
+        );
+        assert_eq!(
+            color_at(Point::new(2, 3), &frames).as_deref(),
+            Some("#FFFFFF")
+        );
+        assert_eq!(color_at(Point::new(50, 3), &frames), None);
     }
 
     #[test]
