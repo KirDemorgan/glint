@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 glint-capture.workspace = true
 image.workspace = true
+rqrr.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 windows = { workspace = true, features = [
@@ -26,6 +27,7 @@ windows = { workspace = true, features = [
 glint-platform.workspace = true
 glint-render.workspace = true
 parley.workspace = true
+qrcode.workspace = true
 vello.workspace = true
 
 [lints]

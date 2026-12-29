@@ -110,6 +110,8 @@ struct App {
     updates: Updates,
     /// Whether the notification on screen offers the newer version.
     offering_update: bool,
+    /// The web address that clicking the last notification opens.
+    offered_link: Option<String>,
     /// Setup of the newer version, waiting for the editors to close before it replaces Glint.
     downloaded_setup: Option<std::path::PathBuf>,
     text: &'static ShellText,
@@ -166,6 +168,7 @@ impl App {
             flash: None,
             updates,
             offering_update: false,
+            offered_link: None,
             downloaded_setup: None,
             text,
             gpu,
@@ -230,6 +233,10 @@ impl App {
             ShellEvent::NotificationClicked => {
                 if std::mem::take(&mut self.offering_update) {
                     self.install_update();
+                } else if let Some(link) = self.offered_link.take()
+                    && let Err(error) = glint_shell::open_link(&link)
+                {
+                    tracing::error!(%error, "could not open the link");
                 }
             }
             ShellEvent::BackgroundWork => self.hear_update_news(),
@@ -267,6 +274,7 @@ impl App {
 
     fn notify(&mut self, title: &str, body: &str) {
         self.offering_update = false;
+        self.offered_link = None;
         self.tray.notify(title, body);
     }
 
@@ -335,22 +343,35 @@ impl App {
     /// Copies the text in `image` and shows how it begins, since there is no picture to look at.
     fn copy_text_from(&mut self, image: &Frame) {
         let started = Instant::now();
-        let copied = glint_ocr::recognize(image)
+        let copied = glint_ocr::read(image)
             .map_err(AppError::from)
-            .and_then(|text| {
-                if !text.is_empty() {
-                    glint_output::copy_text(&text)?;
+            .and_then(|reading| {
+                if !reading.text.is_empty() {
+                    glint_output::copy_text(&reading.text)?;
                 }
-                Ok(text)
+                Ok(reading)
             });
         match copied {
-            Ok(text) if text.is_empty() => {
+            Ok(reading) if reading.text.is_empty() => {
                 self.notify(self.text.no_text, self.text.no_text_hint);
             }
-            Ok(text) => {
-                tracing::info!(letters = text.chars().count(), elapsed = ?started.elapsed(), "text copied");
+            Ok(reading) => {
+                tracing::info!(letters = reading.text.chars().count(), code = reading.is_code, elapsed = ?started.elapsed(), "text copied");
                 self.signal_capture(image.bounds);
-                self.notify(self.text.text_copied, &excerpt(&text));
+                let title = if reading.is_code {
+                    self.text.code_copied
+                } else {
+                    self.text.text_copied
+                };
+                let mut body = excerpt(&reading.text);
+                if let Some(link) = &reading.link {
+                    if !reading.is_code {
+                        body = excerpt(link);
+                    }
+                    body = format!("{body}\n{}", self.text.link_hint);
+                }
+                self.notify(title, &body);
+                self.offered_link = reading.link;
             }
             Err(error) => {
                 tracing::error!(%error, "could not copy the text");

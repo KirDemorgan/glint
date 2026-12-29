@@ -16,7 +16,7 @@ mod tray;
 mod update;
 
 pub use autostart::{Autostart, BACKGROUND_FLAG};
-pub use explorer::open_path;
+pub use explorer::{open_link, open_path};
 pub use feedback::{FLASH_TIME, Flash, flash_opacity, play_shutter, shutter_sound};
 pub use hook::HotkeyHook;
 pub use hotkey::{Hotkey, HotkeyError, Modifiers};
@@ -32,6 +32,8 @@ pub use update::{RELEASES_PAGE, Release, Version};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ShellError {
+    #[error("not a web address")]
+    NotWebLink,
     #[error("Windows API call `{call}` failed")]
     Win32 {
         call: &'static str,

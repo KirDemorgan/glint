@@ -1,9 +1,12 @@
-//! Reads the text in a capture with the recognizers built into Windows. Nothing leaves the
-//! computer.
+//! Reads QR codes in a capture, and its text with the recognizers built into Windows. Nothing
+//! leaves the computer.
 
+mod codes;
 mod merge;
+mod reading;
 mod recognize;
 
+pub use reading::{Reading, read};
 pub use recognize::recognize;
 
 #[derive(Debug, thiserror::Error)]

@@ -22,7 +22,8 @@ for a magnifier that shows the colour under the pointer, then press C to copy it
 **Copy text.** Press 3 in the overlay, or click its button, then pick a region, a window or the
 whole screen: the text in it lands on the clipboard. Windows' own recognizers read it on your
 computer, in the languages you have installed. Text that mixes Russian and English comes out in
-both alphabets.
+both alphabets. A QR code is read the same way: what it says is copied, and clicking the
+notification opens its link.
 
 **Mark it up.** The editor has arrows, lines, rectangles, ellipses, a highlighter, freehand
 drawing, text, numbered steps, a magnifying lens, a spotlight that dims everything around one

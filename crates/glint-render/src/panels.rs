@@ -146,7 +146,7 @@ impl PanelText {
         hints: [
             "Drag to select an area · Click a window to capture it",
             "Drag to select an area · Click a window to record it",
-            "Drag over the text · Click a window to copy all of its text",
+            "Drag over text or a QR code · Click a window to copy all of its text",
             "Click to copy the color · Arrow keys move by one pixel",
             "Click a window to capture its page to the end · Drag over the part that scrolls",
         ],
@@ -167,7 +167,7 @@ impl PanelText {
         hints: [
             "Протяните, чтобы выделить область · Кликните по окну, чтобы снять его",
             "Протяните, чтобы выделить область · Кликните по окну, чтобы записать его",
-            "Обведите текст · Кликните по окну, чтобы скопировать весь его текст",
+            "Обведите текст или QR-код · Кликните по окну, чтобы скопировать весь его текст",
             "Кликните, чтобы скопировать цвет · Стрелки сдвигают на один пиксель",
             "Кликните по окну, чтобы снять страницу до конца · Или обведите то, что прокручивается",
         ],
