@@ -11,7 +11,9 @@
   other windows. Drag it around, zoom with the wheel, make it see-through with Ctrl and the wheel. A
   double click brings its original size back, Ctrl+C copies it, Esc closes it.
 - All screenshots: the main window lists everything you have captured, day by day. Click one to open it
-  in the editor.
+  in the editor. Thumbnails are kept in `%LOCALAPPDATA%\Glint\thumbnails`, so they show up at once
+  the next time; files that OneDrive keeps online only are not downloaded for them.
+- The main window opens without waiting for the thumbnails.
 - The editor opens and saves pictures of any height.
 - Color picker: press 4 in the overlay and click any pixel to copy its color. The arrow keys move the
   pointer one pixel at a time.

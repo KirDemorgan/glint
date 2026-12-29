@@ -510,6 +510,7 @@ impl App {
             self.settings.clone(),
             autostart,
             &folder,
+            thumbnail_folder().as_deref(),
             monitor.work_area,
             text,
         ) {
@@ -772,6 +773,9 @@ fn uninstall() -> Result<(), AppError> {
     HostWindow::close_running_instance(QUIT_PATIENCE)?;
     Autostart::glint().disable()?;
     installation.uninstall()?;
+    if let Some(thumbnails) = thumbnail_folder() {
+        let _ = std::fs::remove_dir_all(thumbnails);
+    }
     glint_shell::remove_folder_after_exit(&installation.folder)?;
     tracing::info!("uninstalled");
     Ok(())
@@ -1084,8 +1088,17 @@ fn init_logging() {
     }
 }
 
+/// `%LOCALAPPDATA%\Glint`, where Glint keeps its own files.
+fn data_folder() -> Option<std::path::PathBuf> {
+    Some(std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Glint"))
+}
+
+fn thumbnail_folder() -> Option<std::path::PathBuf> {
+    Some(data_folder()?.join("thumbnails"))
+}
+
 fn open_log() -> Option<std::fs::File> {
-    let folder = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Glint");
+    let folder = data_folder()?;
     std::fs::create_dir_all(&folder).ok()?;
     let path = folder.join("glint.log");
     rotate_log(&path, &folder.join("glint.old.log"), LOG_LIMIT);

@@ -76,7 +76,9 @@ is the only time Glint goes online, and you can turn it off in the main window.
 
 For scripts, `GlintSetup.exe --silent` installs without showing any window.
 
-Logs are written to `%LOCALAPPDATA%\Glint\glint.log`.
+Logs are written to `%LOCALAPPDATA%\Glint\glint.log`. Small thumbnails of your screenshots are kept
+in the `thumbnails` folder next to it. The thumbnail of a deleted screenshot goes the next time you
+open the main window, and uninstalling Glint removes them all.
 
 ## Build
 

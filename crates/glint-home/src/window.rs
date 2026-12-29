@@ -3,10 +3,12 @@ use std::num::NonZeroIsize;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use glint_render::{ChromeRenderer, FontWeight, Gpu, TextStyle, Thumbnail, Typesetter};
+use glint_render::{ChromeRenderer, FontWeight, Gpu, TextStyle, Typesetter};
 use glint_shell::{Hotkey, Modifiers, Settings};
 use vello::Scene;
-use vello::kurbo::{Affine, BezPath, Cap, Circle, Join, Line, Point, Rect, RoundedRect, Stroke};
+use vello::kurbo::{
+    Affine, BezPath, Cap, Circle, Join, Line, Point, Rect, RoundedRect, Shape, Stroke,
+};
 use vello::peniko::{
     Blob, Color, Fill, Gradient, ImageAlphaType, ImageBrush, ImageData, ImageFormat,
 };
@@ -31,11 +33,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
+use crate::cache::Cache;
 use crate::day::{self, DayText};
 use crate::gallery::Gallery;
 use crate::layout::{Control, Layout, RECENT_COUNT, Row, Switch};
-use crate::loader::Loader;
-use crate::recent::{self, Recent};
+use crate::loader::{Loader, Picture};
+use crate::recent::{self, Shot};
 
 const CLASS: PCWSTR = w!("GlintHome");
 const BACKGROUND: Color = Color::from_rgb8(28, 28, 30);
@@ -323,9 +326,12 @@ pub struct HomeWindow {
     settings: Settings,
     autostart: bool,
     folder: PathBuf,
-    recents: Vec<Recent>,
+    /// Where thumbnails are kept between runs.
+    thumbnails: Option<PathBuf>,
+    loader: Loader,
+    recents: Vec<Shot>,
     /// The page with every screenshot, while it is open.
-    all_shots: Option<(Gallery, Loader)>,
+    all_shots: Option<Gallery>,
     /// What the update button says, while there is something to install.
     update: Option<String>,
     hovered: Option<Control>,
@@ -355,12 +361,14 @@ pub enum HomeError {
 }
 
 impl HomeWindow {
-    /// Opens the window centred in `work_area`.
+    /// Opens the window centred in `work_area`. Thumbnails of the screenshots in `folder` are kept
+    /// in `thumbnails`, a folder of Glint's own.
     pub fn open(
         gpu: &Gpu,
         settings: Settings,
         autostart: bool,
         folder: &Path,
+        thumbnails: Option<&Path>,
         work_area: glint_platform::Rect,
         text: &'static HomeText,
     ) -> Result<Self, HomeError> {
@@ -381,6 +389,7 @@ impl HomeWindow {
                     return Err(error.into());
                 }
             };
+        let loader = load_thumbnails(hwnd, thumbnail_size(&layout), thumbnails);
         let mut window = Self {
             hwnd,
             surface: Some(surface),
@@ -393,6 +402,8 @@ impl HomeWindow {
             settings,
             autostart,
             folder: folder.to_owned(),
+            thumbnails: thumbnails.map(Path::to_owned),
+            loader,
             recents: Vec::new(),
             all_shots: None,
             update: None,
@@ -401,7 +412,11 @@ impl HomeWindow {
             recording: false,
             dirty: true,
         };
-        window.refresh_recents();
+        let shots = window.refresh_recents();
+        if let Some(folder) = thumbnails {
+            let cache = Cache::new(folder, thumbnail_size(&window.layout));
+            std::thread::spawn(move || cache.tidy(&shots));
+        }
         // SAFETY: shows the window this value owns.
         let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
         glint_platform::bring_to_front(hwnd);
@@ -435,25 +450,12 @@ impl HomeWindow {
         glint_platform::bring_to_front(self.hwnd);
     }
 
-    /// Reloads the newest screenshots, as after a capture.
-    pub fn refresh_recents(&mut self) {
-        let (width, height) = self.thumbnail_size();
-        self.recents = recent::latest(&self.folder, RECENT_COUNT)
-            .iter()
-            .filter_map(|path| recent::load(path, width, height))
-            .collect();
+    /// Finds the newest screenshots again. Returns all of them, newest first.
+    fn refresh_recents(&mut self) -> Vec<Shot> {
+        let shots = recent::all(&self.folder);
+        self.recents = shots.iter().take(RECENT_COUNT).cloned().collect();
         self.dirty = true;
-    }
-
-    fn thumbnail_size(&self) -> (u32, u32) {
-        let slot = self.layout.recents[0];
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "slot sizes in pixels"
-        )]
-        let size = (slot.width().round() as u32, slot.height().round() as u32);
-        size
+        shots
     }
 
     /// Opens the page with every screenshot in the folder.
@@ -461,22 +463,13 @@ impl HomeWindow {
         let now = std::time::SystemTime::now();
         let shots = recent::all(&self.folder)
             .into_iter()
-            .map(|(time, path)| (path, day::name(time, now, &self.text.day)))
+            .map(|shot| {
+                let day = day::name(shot.modified, now, &self.text.day);
+                (shot, day)
+            })
             .collect();
         let size = (f64::from(self.size.0), f64::from(self.size.1));
-        let hwnd = self.hwnd.0 as isize;
-        let loader = Loader::new(self.thumbnail_size(), move || {
-            // SAFETY: only posts a message; a window that is gone by now ignores it.
-            let _ = unsafe {
-                PostMessageW(
-                    Some(HWND(hwnd as *mut _)),
-                    WM_THUMBNAIL,
-                    WPARAM(0),
-                    LPARAM(0),
-                )
-            };
-        });
-        self.all_shots = Some((Gallery::new(shots, self.layout.scale, size), loader));
+        self.all_shots = Some(Gallery::new(shots, self.layout.scale, size));
         self.hovered = None;
         self.dirty = true;
     }
@@ -488,7 +481,7 @@ impl HomeWindow {
     }
 
     fn scroll(&mut self, distance: f64) {
-        if let Some((gallery, _)) = &mut self.all_shots
+        if let Some(gallery) = &mut self.all_shots
             && gallery.scroll_by(distance)
         {
             self.hovered = None;
@@ -508,7 +501,7 @@ impl HomeWindow {
     }
 
     fn control_at(&self, point: Point) -> Option<Control> {
-        if let Some((gallery, _)) = &self.all_shots {
+        if let Some(gallery) = &self.all_shots {
             if gallery.back.contains(point) {
                 return Some(Control::Back);
             }
@@ -588,9 +581,9 @@ impl HomeWindow {
             Control::AllShots => self.show_all_shots(),
             Control::Back => self.leave_all_shots(),
             Control::Shot(index) => {
-                let shots = self.all_shots.as_ref().map(|(gallery, _)| &gallery.shots);
-                if let Some(path) = shots.and_then(|shots| shots.get(index)) {
-                    events.push(HomeEvent::Open(path.clone()));
+                let shots = self.all_shots.as_ref().map(|gallery| &gallery.shots);
+                if let Some(shot) = shots.and_then(|shots| shots.get(index)) {
+                    events.push(HomeEvent::Open(shot.path.clone()));
                 }
             }
             Control::Row(Row::Hotkey) => {
@@ -674,6 +667,8 @@ impl HomeWindow {
                 let _ = gpu.configure_surface(surface, width, height);
             }
         }
+        let size = thumbnail_size(&self.layout);
+        self.loader = load_thumbnails(self.hwnd, size, self.thumbnails.as_deref());
         self.refresh_recents();
         if self.all_shots.is_some() {
             self.show_all_shots();
@@ -741,9 +736,9 @@ impl HomeWindow {
         let s = self.layout.scale;
         let window = Rect::new(0.0, 0.0, f64::from(self.size.0), f64::from(self.size.1));
         scene.fill(Fill::NonZero, Affine::IDENTITY, BACKGROUND, None, &window);
-        if let Some((gallery, mut loader)) = self.all_shots.take() {
-            self.draw_all_shots(&mut scene, &gallery, &mut loader);
-            self.all_shots = Some((gallery, loader));
+        if let Some(gallery) = self.all_shots.take() {
+            self.draw_all_shots(&mut scene, &gallery);
+            self.all_shots = Some(gallery);
             return scene;
         }
         self.draw_hero(&mut scene, s);
@@ -834,10 +829,12 @@ impl HomeWindow {
             draw_centered(scene, &empty, whole, SECONDARY);
             return;
         }
+        self.loader.want(&self.recents);
         for (index, slot) in slots.iter().enumerate() {
-            let thumbnail = self.recents.get(index).map(|recent| &recent.thumbnail);
+            let shot = self.recents.get(index);
+            let picture = shot.and_then(|shot| self.loader.get(shot));
             let hovered = self.hovered == Some(Control::Recent(index));
-            draw_shot(scene, *slot, thumbnail, hovered, s);
+            draw_shot(scene, *slot, picture, hovered, s);
         }
         let button = self.layout.all_shots;
         let color = if self.hovered == Some(Control::AllShots) {
@@ -859,10 +856,10 @@ impl HomeWindow {
         );
     }
 
-    fn draw_all_shots(&mut self, scene: &mut Scene, gallery: &Gallery, loader: &mut Loader) {
+    fn draw_all_shots(&mut self, scene: &mut Scene, gallery: &Gallery) {
         let s = gallery.scale;
         let visible = gallery.visible();
-        loader.want(&gallery.shots[visible.clone()]);
+        self.loader.want(&gallery.wanted());
         scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &gallery.view);
         for heading in &gallery.headings {
             let origin = heading.origin + gallery.offset();
@@ -872,9 +869,9 @@ impl HomeWindow {
             }
         }
         for index in visible {
-            let thumbnail = loader.get(&gallery.shots[index]);
+            let picture = self.loader.get(&gallery.shots[index]);
             let hovered = self.hovered == Some(Control::Shot(index));
-            draw_shot(scene, gallery.cell(index), thumbnail, hovered, s);
+            draw_shot(scene, gallery.cell(index), picture, hovered, s);
         }
         scene.pop_layer();
         if let Some(thumb) = gallery.thumb() {
@@ -1018,9 +1015,9 @@ impl Drop for HomeWindow {
 }
 
 /// A screenshot in its place, or an empty place while there is none.
-fn draw_shot(scene: &mut Scene, slot: Rect, thumbnail: Option<&Thumbnail>, hovered: bool, s: f64) {
+fn draw_shot(scene: &mut Scene, slot: Rect, picture: Option<&Picture>, hovered: bool, s: f64) {
     let shape = RoundedRect::from_rect(slot, 10.0 * s);
-    if let Some(thumbnail) = thumbnail {
+    if let Some(Picture::Ready(thumbnail)) = picture {
         let image = ImageData {
             data: Blob::from(thumbnail.pixels.clone()),
             format: ImageFormat::Bgra8,
@@ -1037,6 +1034,9 @@ fn draw_shot(scene: &mut Scene, slot: Rect, thumbnail: Option<&Thumbnail>, hover
         scene.pop_layer();
     } else {
         scene.fill(Fill::NonZero, Affine::IDENTITY, GROUP, None, &shape);
+        if picture == Some(&Picture::InCloud) {
+            draw_cloud(scene, slot.center(), s);
+        }
     }
     let (edge, width) = if hovered {
         (glint_render::theme().accent, 2.0 * s)
@@ -1044,6 +1044,17 @@ fn draw_shot(scene: &mut Scene, slot: Rect, thumbnail: Option<&Thumbnail>, hover
         (Color::WHITE.with_alpha(0.08), s)
     };
     scene.stroke(&Stroke::new(width), Affine::IDENTITY, edge, None, &shape);
+}
+
+/// Marks a screenshot that is kept online only.
+fn draw_cloud(scene: &mut Scene, center: Point, s: f64) {
+    let mut cloud = BezPath::new();
+    for (x, y, radius) in [(-7.0, 2.0, 5.0), (-1.0, -2.0, 7.0), (7.0, 1.5, 5.5)] {
+        cloud.extend(Circle::new(center + (x * s, y * s), radius * s).path_elements(0.1));
+    }
+    let base = Rect::new(-7.0 * s, 0.0, 7.0 * s, 7.0 * s) + center.to_vec2();
+    cloud.extend(base.path_elements(0.1));
+    scene.fill(Fill::NonZero, Affine::IDENTITY, SECONDARY, None, &cloud);
 }
 
 /// A chevron that points right with `direction` 1 and left with −1.
@@ -1132,6 +1143,34 @@ fn fit_client(hwnd: HWND, size: (f64, f64), work_area: glint_platform::Rect) {
         );
         let _ = SWP_NOMOVE;
     }
+}
+
+fn thumbnail_size(layout: &Layout) -> (u32, u32) {
+    let slot = layout.recents[0];
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "slot sizes in pixels"
+    )]
+    let size = (slot.width().round() as u32, slot.height().round() as u32);
+    size
+}
+
+/// Starts loading thumbnails for the window, which repaints as they arrive.
+fn load_thumbnails(hwnd: HWND, size: (u32, u32), folder: Option<&Path>) -> Loader {
+    let cache = folder.map(|folder| Cache::new(folder, size));
+    let hwnd = hwnd.0 as isize;
+    Loader::new(size, cache.as_ref(), move || {
+        // SAFETY: only posts a message; a window that is gone by now ignores it.
+        let _ = unsafe {
+            PostMessageW(
+                Some(HWND(hwnd as *mut _)),
+                WM_THUMBNAIL,
+                WPARAM(0),
+                LPARAM(0),
+            )
+        };
+    })
 }
 
 fn create_window(title: &str) -> Result<HWND, HomeError> {

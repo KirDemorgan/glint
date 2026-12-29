@@ -1,3 +1,4 @@
+use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -8,45 +9,46 @@ use glint_render::Thumbnail;
 /// A picture this many times higher than wide is a page and is shown from its beginning.
 const PAGE_ASPECT: u32 = 3;
 
-/// A recent screenshot and its thumbnail.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Recent {
-    pub path: PathBuf,
-    pub thumbnail: Thumbnail,
+/// Attributes of a file whose contents Windows would first have to fetch: `OFFLINE`,
+/// `RECALL_ON_OPEN` and `RECALL_ON_DATA_ACCESS`.
+const NOT_ON_THIS_PC: u32 = 0x1000 | 0x4_0000 | 0x40_0000;
+
+/// A screenshot as its folder lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Shot {
+    pub(crate) path: PathBuf,
+    pub(crate) modified: SystemTime,
+    pub(crate) size: u64,
+    /// The file is kept online only, and reading it would download it.
+    pub(crate) in_cloud: bool,
 }
 
-/// The PNG files in `folder` and when they were written, newest first.
-pub(crate) fn all(folder: &Path) -> Vec<(SystemTime, PathBuf)> {
+/// The PNG files in `folder`, newest first.
+pub(crate) fn all(folder: &Path) -> Vec<Shot> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
     };
-    let mut files: Vec<(SystemTime, PathBuf)> = entries
+    let mut shots: Vec<Shot> = entries
         .flatten()
         .filter_map(|entry| {
             let path = entry.path();
             let is_png = path.extension()?.eq_ignore_ascii_case("png");
-            // The listing already carries the time; asking for each file by path is 50 times slower.
-            let modified = is_png.then(|| entry.metadata())?.ok()?.modified().ok()?;
-            Some((modified, path))
+            // The listing already carries this; asking for each file by path is 50 times slower.
+            let listed = is_png.then(|| entry.metadata())?.ok()?;
+            Some(Shot {
+                path,
+                modified: listed.modified().ok()?,
+                size: listed.len(),
+                in_cloud: listed.file_attributes() & NOT_ON_THIS_PC != 0,
+            })
         })
         .collect();
-    files.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
-    files
-}
-
-/// The newest PNG files in `folder`, newest first.
-#[must_use]
-pub fn latest(folder: &Path, count: usize) -> Vec<PathBuf> {
-    all(folder)
-        .into_iter()
-        .take(count)
-        .map(|(_, path)| path)
-        .collect()
+    shots.sort_by_key(|shot| std::cmp::Reverse(shot.modified));
+    shots
 }
 
 /// Loads `path` and shrinks it to fill `width` × `height`, cutting the overflow evenly.
-#[must_use]
-pub fn load(path: &Path, width: u32, height: u32) -> Option<Recent> {
+pub(crate) fn thumbnail(path: &Path, width: u32, height: u32) -> Option<Thumbnail> {
     let rgba = image::open(path).ok()?.to_rgba8();
     let frame = Frame {
         monitor: MonitorId(0),
@@ -64,10 +66,7 @@ pub fn load(path: &Path, width: u32, height: u32) -> Option<Recent> {
             .collect(),
     };
     let cropped = cover(&frame, width, height)?;
-    Some(Recent {
-        path: path.to_owned(),
-        thumbnail: Thumbnail::of(&cropped, width, height),
-    })
+    Some(Thumbnail::of(&cropped, width, height))
 }
 
 /// The middle part of `frame`, or the top of a long page, with the aspect ratio of `width` × `height`.
@@ -167,7 +166,7 @@ mod tests {
     }
 
     #[test]
-    fn latest_lists_newest_pngs_first_and_loads_thumbnails() {
+    fn lists_newest_pngs_first_and_loads_thumbnails() {
         let folder = std::env::temp_dir().join(format!("glint-recent-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
@@ -183,16 +182,34 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(30));
         }
-        let names: Vec<String> = latest(&folder, 2)
-            .iter()
-            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+        let offline = std::process::Command::new("attrib")
+            .arg("+O")
+            .arg(folder.join("a.png"))
+            .status()
+            .unwrap();
+        assert!(offline.success());
+        let shots: Vec<_> = all(&folder)
+            .into_iter()
+            .map(|shot| {
+                let name = shot
+                    .path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                (name, shot.in_cloud)
+            })
             .collect();
-        assert_eq!(names, ["d.PNG", "c.png"]);
-        let recent = load(&folder.join("c.png"), 4, 4).unwrap();
-        assert_eq!((recent.thumbnail.width, recent.thumbnail.height), (4, 4));
-        assert_eq!(&recent.thumbnail.pixels[..4], &[0, 0, 120, 255]);
-        assert!(load(&folder.join("b.txt"), 4, 4).is_none());
-        assert_eq!(latest(&folder.join("missing"), 3), Vec::<PathBuf>::new());
+        let expected = [("d.PNG", false), ("c.png", false), ("a.png", true)];
+        assert_eq!(
+            shots,
+            expected.map(|(name, cloud)| (name.to_owned(), cloud))
+        );
+        let small = thumbnail(&folder.join("c.png"), 4, 4).unwrap();
+        assert_eq!((small.width, small.height), (4, 4));
+        assert_eq!(&small.pixels[..4], &[0, 0, 120, 255]);
+        assert!(thumbnail(&folder.join("b.txt"), 4, 4).is_none());
+        assert_eq!(all(&folder.join("missing")), []);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

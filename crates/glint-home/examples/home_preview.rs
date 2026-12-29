@@ -38,6 +38,7 @@ fn main() {
         Settings::default(),
         true,
         &folder,
+        None,
         monitor.work_area,
         &HomeText::ENGLISH,
     )

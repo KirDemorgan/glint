@@ -1,11 +1,11 @@
 //! Where every screenshot sits on the page that lists them all.
 
 use std::ops::Range;
-use std::path::PathBuf;
 
 use vello::kurbo::{Point, Rect, Vec2};
 
 use crate::layout::{PADDING, RECENT_GAP, RECENT_HEIGHT, WIDTH};
+use crate::recent::Shot;
 
 const HEADER_HEIGHT: f64 = 56.0;
 const BACK_SIZE: f64 = 32.0;
@@ -30,7 +30,7 @@ pub(crate) struct Gallery {
     pub(crate) header: Rect,
     /// The part of the window the list scrolls in.
     pub(crate) view: Rect,
-    pub(crate) shots: Vec<PathBuf>,
+    pub(crate) shots: Vec<Shot>,
     pub(crate) headings: Vec<Heading>,
     cells: Vec<Rect>,
     height: f64,
@@ -39,7 +39,7 @@ pub(crate) struct Gallery {
 
 impl Gallery {
     /// Lays out `shots`, newest first, each with the name of its day.
-    pub(crate) fn new(shots: Vec<(PathBuf, String)>, scale: f64, size: (f64, f64)) -> Self {
+    pub(crate) fn new(shots: Vec<(Shot, String)>, scale: f64, size: (f64, f64)) -> Self {
         let s = scale;
         let (left, gap) = (PADDING * s, RECENT_GAP * s);
         let inner = (WIDTH - PADDING * 2.0) * s;
@@ -77,7 +77,7 @@ impl Gallery {
             back,
             header,
             view: Rect::new(0.0, header.y1, size.0, size.1),
-            shots: shots.into_iter().map(|(path, _)| path).collect(),
+            shots: shots.into_iter().map(|(shot, _)| shot).collect(),
             headings,
             height: cells.last().map_or(0.0, |cell| cell.y1 + PADDING * s),
             cells,
@@ -110,6 +110,18 @@ impl Gallery {
         let start = self.cells.partition_point(|cell| cell.y1 <= top);
         let end = self.cells.partition_point(|cell| cell.y0 < bottom);
         start..end.max(start)
+    }
+
+    /// The screenshots to load: those in sight, then as many again below and above.
+    pub(crate) fn wanted(&self) -> Vec<Shot> {
+        let visible = self.visible();
+        let count = visible.len();
+        let below = visible.end..(visible.end + count).min(self.shots.len());
+        let above = visible.start.saturating_sub(count)..visible.start;
+        [visible, below, above]
+            .into_iter()
+            .flat_map(|range| self.shots[range].iter().cloned())
+            .collect()
     }
 
     /// The place of a screenshot in the window.
@@ -147,12 +159,22 @@ impl Gallery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+    use std::time::UNIX_EPOCH;
 
     fn gallery(days: &[(&str, usize)]) -> Gallery {
         let shots = days
             .iter()
             .flat_map(|(day, count)| {
-                (0..*count).map(move |at| (PathBuf::from(format!("{day}{at}")), (*day).to_owned()))
+                (0..*count).map(move |at| {
+                    let shot = Shot {
+                        path: PathBuf::from(format!("{day}{at}")),
+                        modified: UNIX_EPOCH,
+                        size: 0,
+                        in_cloud: false,
+                    };
+                    (shot, (*day).to_owned())
+                })
             })
             .collect();
         Gallery::new(shots, 1.0, (480.0, 456.0))
@@ -183,6 +205,19 @@ mod tests {
         assert!((long.cell(59).y1 - (456.0 - 20.0)).abs() <= 1.0);
         let thumb = long.thumb().unwrap();
         assert!((thumb.y1 - long.view.y1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn what_is_in_sight_loads_before_its_surroundings() {
+        let mut gallery = gallery(&[("a", 90)]);
+        gallery.scroll_by(1000.0);
+        let visible = gallery.visible();
+        let wanted = gallery.wanted();
+        assert_eq!(wanted[..visible.len()], gallery.shots[visible.clone()]);
+        assert_eq!(wanted[visible.len()], gallery.shots[visible.end]);
+        assert_eq!(wanted.len(), 3 * visible.len());
+        gallery.scroll_by(1e9);
+        assert_eq!(gallery.wanted().len(), 2 * gallery.visible().len());
     }
 
     #[test]
